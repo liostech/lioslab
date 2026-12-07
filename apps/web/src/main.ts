@@ -1,5 +1,5 @@
 import { setIcon } from "./icons.ts";
-import { Board, BOARD_LIST, BOARDS, Cluster, CTRL_A, CTRL_B, CTRL_C, IDLE_HEX, MAX_BOARDS, MICROPYTHON_CATALOG, MICROPYTHON_RUNTIMES, NO_BOARD, PALETTE, PYTHON_TEMPLATES, RawPasteUploader, Stop, addressForLine, assignLanNodes, boardsOf, bundlePythonModules, chipOf, decodeShareHash, deployMethod, encodeRawReplExec, lineForAddress, partsTour, propsOf, seat, type BenchUpdate, type BoardInstance, type CardFile, type Feed, type LoadResult, type PartDef, type Project, type SourceLine, type VirtualLink } from "@lioslab/sdk";
+import { Board, BOARD_LIST, BOARDS, Cluster, CTRL_A, CTRL_B, CTRL_C, IDLE_HEX, MAX_BOARDS, MICROPYTHON_CATALOG, MICROPYTHON_RUNTIMES, NO_BOARD, PALETTE, PYTHON_TEMPLATES, RawPasteUploader, Stop, addressForLine, assignLanNodes, boardsOf, bundlePythonModules, chipOf, decodeShareHash, defaultRobotScene, deployMethod, encodeRawReplExec, lineForAddress, partsTour, propsOf, seat, type BenchUpdate, type BoardInstance, type CardFile, type Feed, type LoadResult, type PartDef, type Project, type RobotScene, type SourceLine, type VirtualLink } from "@lioslab/sdk";
 import { CardFolders } from "./card-folder.ts";
 import { MicInput } from "./mic-input.ts";
 import { PcmMic, PcmPlayer, type PcmChunk } from "./pcm-audio.ts";
@@ -20,6 +20,8 @@ import { HOSTED, LAB, LEARN } from "./host.ts";
 import { LANG, LANGS, setLang, t, tl } from "./lang.ts";
 import { menu } from "./menu.ts";
 import { MULTI_BOARD_PRESETS } from "./multi-demos.ts";
+import { ROBOT_PRESETS } from "./robot-presets.ts";
+import type { Robot3DPanel } from "./robot3d.ts";
 import { OfflineDialog } from "./offline.ts";
 import { confirmDialog } from "./prompt-dialog.ts";
 import { CrashWatcher } from "./crash-reporter.ts";
@@ -308,11 +310,86 @@ const muteBtn = h("button", {
   },
 });
 const hint = h("p", { className: "hint" });
+const robotSlot = h("div", { className: "r3d-slot", hidden: true });
+let robotPanel: Robot3DPanel | null = null;
+let robotLoading: Promise<Robot3DPanel> | null = null;
+let robotSelfEditing = false;
+
+const robotBtn = h("button", {
+  type: "button",
+  className: "r3d-toggle",
+  title: "Toggle 3D Robot Simulation (Rover, Arm, Custom URDF)",
+  "aria-label": "3D Robot",
+  "aria-pressed": "false",
+  onclick: () => void toggleRobot3d(),
+}, "3D Robot") as HTMLButtonElement;
+
+async function ensureRobotPanel(): Promise<Robot3DPanel> {
+  if (robotPanel) return robotPanel;
+  if (!robotLoading) {
+    robotLoading = import("./robot3d.ts").then(({ Robot3DPanel }) => {
+      const panel = new Robot3DPanel({
+        getScene: () => store.project.robot ?? defaultRobotScene("obstacle"),
+        setScene: (scene: RobotScene) => {
+          robotSelfEditing = true;
+          try {
+            store.setRobot(scene);
+          } finally {
+            robotSelfEditing = false;
+          }
+        },
+        getParts: () => store.project.parts,
+        isRunning: () => cluster.anyRunning,
+        onSensor: (partId, key, value) => {
+          view.controls.set(`${partId}.${key}`, value);
+          cluster.setControl(partId, key, value);
+          inspector.tick(view.selection);
+        },
+        onLayoutChange: (mode) => {
+          stage.dataset.robot = mode;
+          requestAnimationFrame(() => view.fit());
+        },
+        onClose: () => closeRobot3d(),
+      });
+      robotSlot.replaceChildren(panel.el);
+      robotPanel = panel;
+      return panel;
+    });
+  }
+  return robotLoading;
+}
+
+async function openRobot3d(layout: "split" | "full" = "split", resetPose = false): Promise<Robot3DPanel> {
+  robotSlot.hidden = false;
+  stage.dataset.robot = layout;
+  robotBtn.setAttribute("aria-pressed", "true");
+  const panel = await ensureRobotPanel();
+  panel.el.hidden = false;
+  panel.setLayout(layout);
+  panel.syncFromProject(resetPose);
+  requestAnimationFrame(() => view.fit());
+  return panel;
+}
+
+function closeRobot3d(): void {
+  robotSlot.hidden = true;
+  delete stage.dataset.robot;
+  robotBtn.setAttribute("aria-pressed", "false");
+  if (robotPanel) robotPanel.el.hidden = true;
+  requestAnimationFrame(() => view.fit());
+}
+
+async function toggleRobot3d(): Promise<void> {
+  if (!robotSlot.hidden) closeRobot3d();
+  else await openRobot3d("split", false);
+}
+
 stage.append(
   h("div", { className: "stage-tools" },
     h("div", { className: "set" }, h("button", { className: "icon", onclick: () => view.zoom(0.8), title: "Zoom out", "aria-label": "Zoom out", "data-icon": "zoomOut" }), h("button", { className: "icon", onclick: () => view.zoom(1.25), title: "Zoom in", "aria-label": "Zoom in", "data-icon": "zoomIn" }), h("button", { onclick: () => view.fit() }, "Fit")),
-    h("div", { className: "set" }, toggle("Color wires by voltage", "bolt", (on) => { view.showLevels = on; view.paintLevels(); }), muteBtn, h("button", { className: "icon", "data-icon": "keys", title: "Keys", "aria-label": "Keys", onclick: () => keys.showModal() }))),
-  stageStatus, partsFab, shareCard, hint, note, side);
+    h("div", { className: "set" }, toggle("Color wires by voltage", "bolt", (on) => { view.showLevels = on; view.paintLevels(); }), muteBtn, h("button", { className: "icon", "data-icon": "keys", title: "Keys", "aria-label": "Keys", onclick: () => keys.showModal() })),
+    h("div", { className: "set" }, robotBtn)),
+  stageStatus, partsFab, shareCard, hint, note, side, robotSlot);
 
 /** What to do next, while there is little on the bench. */
 let wiring: string | null = null;
@@ -485,6 +562,7 @@ async function resetBoards(): Promise<void> {
     m.tail = "";
   }
   cluster.resetAll(loadedBoards);
+  robotPanel?.resetPose();
   serial.clear();
   traffic.clear();
   const inst = activeInst();
@@ -1043,12 +1121,15 @@ function syncActiveUi(): void {
           ] : []),
         )]
       : [];
+    const robotGroup = h("optgroup", { label: t("3D Robotics") },
+      ...ROBOT_PRESETS.map((p) => h("option", { value: `robot:${p.id}` }, p.name)));
     const presetGroup = h("optgroup", { label: t("Multi-board") },
       ...MULTI_BOARD_PRESETS.map((p) => h("option", { value: `preset:${p.id}` }, p.name)));
     demoPick.replaceChildren(
       h("option", { value: "" }, "Examples"),
       ...def.demos.map((d) => h("option", { value: d.file }, d.name)),
       ...mpyGroup,
+      robotGroup,
       presetGroup,
     );
   }
@@ -1390,6 +1471,7 @@ function flushRender(now: number): void {
     const bt0 = performance.now();
     for (const u of pendingBench.values()) {
       view.apply(u);
+      robotPanel?.applyBench(u);
       if (inside.open) inside.apply(u);
     }
     pendingBench.clear();
@@ -1401,6 +1483,7 @@ function flushRender(now: number): void {
   const inst = activeInst();
   const b = cluster.get(inst.id);
   if (b) {
+    robotPanel?.syncSimTime(b.timeMs);
     if (!logic.el.hidden) {
       const lt0 = performance.now();
       logic.draw();
@@ -1706,11 +1789,38 @@ async function loadMultiPreset(id: string): Promise<void> {
   say(t("Loaded {0}. Press Run All to compile & start.", preset.name));
 }
 
+async function loadRobotPreset(id: string): Promise<void> {
+  const preset = ROBOT_PRESETS.find((p) => p.id === id);
+  if (!preset) return;
+  const had = store.project.parts.length || boardsOf(store.project).length > 1;
+  if (had && !await confirmDialog({ title: t("Replace circuit"), message: t("Replace what is on the bench with this example's circuit? Undo brings it back."), confirmLabel: t("Replace") })) return;
+  silence();
+  cluster.dispose();
+  firmwares.clear();
+  loadedBoards.clear();
+  serial.clear();
+  traffic.clear();
+  logic.clearTraces();
+  view.select(null);
+  sketch.resetSessions();
+  activeBoardId = "board";
+  store.saveFiles(store.fileKey("board", preset.project.board), preset.files);
+  sketch.bumpEdits("board");
+  activeShare = null;
+  renderShareCard();
+  store.replace(structuredClone(preset.project));
+  await openRobot3d("split", true);
+  view.fit();
+  await starting;
+  say(t("Loaded {0}. Press Run to compile & drive.", preset.name));
+}
+
 async function loadDemo(file: string): Promise<void> {
   demoPick.value = "";
   if (!file) return;
   showMore(false);
   go("bench");
+  if (file.startsWith("robot:")) return loadRobotPreset(file.slice("robot:".length));
   if (file.startsWith("preset:")) return loadMultiPreset(file.slice("preset:".length));
   if (file.startsWith("micropython:")) {
     await starting;
@@ -2184,6 +2294,7 @@ async function applyProjectPayload(
   activeShare = opts.meta ?? null;
   renderShareCard();
   store.replace(p);
+  if (p.robot) void openRobot3d("split", true);
   view.fit();
   await starting;
   return true;
@@ -2364,12 +2475,16 @@ store.onChange((what) => {
     perf.fullRebuilds++;
     view.rebuild();
     view.fit();
+    robotPanel?.clearLive();
+    if (!robotSelfEditing) robotPanel?.syncFromProject(false);
     void startBoard();
   } else if (what === "circuit") {
     // The circuit is built again; sliders and switches keep where they were set.
     const kept = new Map(view.controls);
     view.clearLive();
     view.controls.clear();
+    robotPanel?.clearLive();
+    if (!robotSelfEditing) robotPanel?.syncFromProject(false);
     silence();
     perf.fullRebuilds++;
     view.rebuild();
@@ -2382,6 +2497,7 @@ store.onChange((what) => {
   } else {
     perf.layoutSyncs++;
     view.syncLayout();
+    if (!robotSelfEditing) robotPanel?.syncFromProject(false);
   }
   inspector.render(view.selection);
   renderPalette();
@@ -2520,6 +2636,16 @@ void loadSharedFromUrl();
       silence();
       refreshButtons();
     }
+  },
+  robot3d: {
+    open: (layout: "split" | "full" = "split") => openRobot3d(layout, false),
+    close: () => closeRobot3d(),
+    reset: () => robotPanel?.resetPose(),
+    getScene: () => robotPanel?.getScene() ?? store.project.robot ?? defaultRobotScene("obstacle"),
+    setScene: async (raw: unknown) => {
+      const panel = await openRobot3d("split", false);
+      return panel.setCustomScene(raw, true);
+    },
   },
   stop: () => stopBoards(),
   restart: () => restartBoards(),
