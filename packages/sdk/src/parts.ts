@@ -2,7 +2,6 @@
 // its behaviour is written against. Built-in and custom parts use the same.
 
 import { drawPackage, packageProblem } from "./ic.ts";
-import type { RobotScene } from "./robot.ts";
 
 export interface PartPin {
   /** The name is not printed on the part: the bench writes this beside the pin. */
@@ -339,8 +338,6 @@ export interface Project {
   boards?: BoardInstance[];
   /** Optional non-wired logical links (e.g. UART bridge between boards). */
   links?: VirtualLink[];
-  /** Optional 3D robot simulation world & device bindings. */
-  robot?: RobotScene;
 }
 
 /** Normalized list of boards in a project (always at least one; primary id is "board"). */

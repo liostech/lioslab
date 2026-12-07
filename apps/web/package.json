@@ -22,10 +22,6 @@
     "@lezer/highlight": "^1.2.5",
     "@lioslab/sdk": "*",
     "codemirror": "^6.0.2",
-    "three": "^0.187.0",
     "unkernel": "0.3.0-261130-3ef745b"
-  },
-  "devDependencies": {
-    "@types/three": "^0.187.0"
   }
 }

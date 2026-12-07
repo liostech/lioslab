@@ -1,6 +1,6 @@
 // The project being edited, its undo history, and the user's part library.
 
-import { BOARDS, LIBRARY, MAX_BOARDS, boardsOf, checkedBoards, checkedInstances, checkedLinks, checkedWires, codeFreeProblem, normalizeRobotScene, plainDrawing, validatePart, type BoardInstance, type PackageSpec, type PartDef, type PartInstance, type Project, type RobotScene, type Wire } from "@lioslab/sdk";
+import { BOARDS, LIBRARY, MAX_BOARDS, boardsOf, checkedBoards, checkedInstances, checkedLinks, checkedWires, codeFreeProblem, plainDrawing, validatePart, type BoardInstance, type PackageSpec, type PartDef, type PartInstance, type Project, type Wire } from "@lioslab/sdk";
 import { MAIN, parseFiles, type SourceFile } from "./files.ts";
 import { LEARN } from "./host.ts";
 
@@ -83,11 +83,10 @@ export function parseProject(value: unknown): Project {
   const boardPos = bp && Number.isFinite(bp.x) && Number.isFinite(bp.y) ? posOf(bp) : { x: 320, y: 60 };
   const boards = p.boards ? checkedBoards(p.boards, (id) => Object.hasOwn(BOARDS, id) && (!LEARN || id !== "rpi3")) : [];
   const links = p.links ? checkedLinks(p.links) : [];
-  const robot = p.robot ? normalizeRobotScene(p.robot) ?? undefined : undefined;
   if (boards.length > 1) {
     return {
       version: 2, board: boards[0].board, boardPos: posOf(boards[0]),
-      boards, parts, wires, ...(links.length ? { links } : {}), ...(robot ? { robot } : {}), customParts,
+      boards, parts, wires, ...(links.length ? { links } : {}), customParts,
     };
   }
   const first = boards[0];
@@ -95,7 +94,6 @@ export function parseProject(value: unknown): Project {
     version: 1, board: first?.board ?? p.board, parts, wires, customParts,
     boardPos: first ? posOf(first) : boardPos,
     ...(links.length ? { links } : {}),
-    ...(robot ? { robot } : {}),
   };
 }
 
@@ -491,15 +489,6 @@ export class Store {
         p.board = boardType;
       }
       p.wires = p.wires.filter((w) => [w.from, w.to].every((t) => !t.startsWith(`${boardId}.`) || validPins.has(t.slice(boardId.length + 1))));
-    });
-  }
-
-  /** Update or clear the project's 3D robot simulation scene without resetting the circuit. */
-  setRobot(robot: RobotScene | undefined): void {
-    const clean = robot ? normalizeRobotScene(robot) ?? undefined : undefined;
-    this.edit("layout", (p) => {
-      if (clean) p.robot = clean;
-      else delete p.robot;
     });
   }
 

@@ -50,7 +50,3 @@ export {
   commitOrthogonalClick, dragOrthogonalSegment, finishOrthogonalWire, nearestSegment, orthogonalPath, previewOrthogonal, routeOrthogonal, segmentAxis, segmentsOf, simplifyOrthogonal,
   type Pt, type Rect, type RouteOptions, type WireSegment,
 } from "./wire-route.ts";
-export {
-  armEndEffectorPos, defaultRobotScene, initialRoverPose, isPointOnTrack, normalizeRobotScene, parseUrdf, raycastArena, resolveRobotBindings, roverSensorWorld, SAMPLE_URDF_ARM, stepRover, trackPolyline,
-  type ArmAngles, type ParsedUrdf, type RobotArena, type RobotBindings, type RobotCameraMode, type RobotChassis, type RobotFloorStyle, type RobotKind, type RobotObstacle, type RobotPresetKind, type RobotScene, type RobotTrack, type RobotTrackPreset, type RoverPose, type UrdfGeometry, type UrdfJoint, type UrdfJointBinding, type UrdfJointType, type UrdfLink, type UrdfVisual,
-} from "./robot.ts";
