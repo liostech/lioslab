@@ -25,13 +25,21 @@ Prebuilt multi-arch (`linux/amd64` + `linux/arm64`) images are published automat
 
 ### Run directly (no git clone needed)
 ```sh
+# Lightweight (~49 MB): Arduino AVR C++, MicroPython + LVGL, all 31 boards
 docker run -d --restart unless-stopped -p 8080:80 --name lioslab ghcr.io/liostech/lioslab:latest
+
+# With in-browser 32-bit C++ compilers (auto-downloads selected boards once into a Docker volume):
+docker run -d --restart unless-stopped -p 8080:80 \
+  -e PIO_BOARDS="esp32,pico" \
+  -v lioslab-pio:/usr/share/nginx/html/pio \
+  --name lioslab ghcr.io/liostech/lioslab:latest
 ```
+*(Valid `PIO_BOARDS` values: `esp32`, `esp32c3`, `esp32s3`, `pico`, `bluepill`, or `all`.)*
 
 ### Or with Docker Compose
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/liostech/lioslab/main/docker-compose.yml
-docker compose up -d
+PIO_BOARDS="esp32,pico" docker compose up -d
 ```
 
 Lioslab is now live at **http://localhost:8080**. To build from local source instead of pulling from GHCR, clone the repo and run `docker build -t lioslab . && docker run -p 8080:80 lioslab`.
@@ -125,7 +133,15 @@ Out of the box, a self-hosted build already supports:
 - **MicroPython + LVGL 9.4** (ESP32, ESP32-C3, ESP32-S3, Pico, Pico W, CYD, M5Stack, XIAO, etc.)
 - **Loading prebuilt firmware** (`.bin`, `.uf2`, `.hex`, `.elf`, `.img`) for all 31 boards
 
-To also enable **in-browser C++ compilation for 32-bit boards** (ESP32, ESP32-C3, ESP32-S3, Pico, STM32 Blue Pill) without a backend compiler server, build the PlatformIO SquashFS images once on a Linux/macOS machine with Docker:
+To also enable **in-browser C++ compilation for 32-bit boards** (ESP32, ESP32-C3, ESP32-S3, Pico, STM32 Blue Pill) without a backend compiler server, download our prebuilt PlatformIO SquashFS images from the [`pio-v1` GitHub Release](https://github.com/liostech/lioslab/releases/tag/pio-v1) in one command:
+
+```sh
+sh scripts/download-pio.sh esp32 pico        # or: sh scripts/download-pio.sh all
+```
+
+Or pass `-e PIO_BOARDS="esp32,pico"` (or `"all"`) to the Docker container to download them automatically into a persistent volume.
+
+To rebuild the SquashFS images yourself from scratch on a Linux/macOS machine with Docker:
 
 ```sh
 node --experimental-strip-types scripts/build-pio.mjs esp32

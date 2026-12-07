@@ -8,6 +8,12 @@ services:
     ports:
       - "8080:80"
     restart: unless-stopped
-    # Optional: mount locally built PlatformIO squashfs compiler images (scripts/build-pio.mjs)
-    # volumes:
-    #   - ./apps/web/public/pio:/usr/share/nginx/html/pio:ro
+    # Optional: enable in-browser 32-bit C++ compilers (ESP32, C3, S3, Pico, STM32 Blue Pill)
+    # Set to "all" or a comma-separated list: esp32,esp32c3,esp32s3,pico,bluepill
+    environment:
+      PIO_BOARDS: "${PIO_BOARDS:-}"
+    volumes:
+      - lioslab-pio:/usr/share/nginx/html/pio
+
+volumes:
+  lioslab-pio:

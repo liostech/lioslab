@@ -45,13 +45,19 @@ Lioslab is a pure static WebAssembly app — no database or backend server requi
 Multi-arch (`linux/amd64`, `linux/arm64`) images are built automatically on every push to `main` and published to GitHub Container Registry:
 
 ```sh
+# Lightweight (~49 MB): Arduino AVR C++, MicroPython + LVGL, all 31 boards & firmware loading
 docker run -d -p 8080:80 --name lioslab ghcr.io/liostech/lioslab:latest
-# Open http://localhost:8080
+
+# With in-browser 32-bit C++ compilers (auto-downloads selected targets from GitHub Releases into a persistent volume):
+docker run -d -p 8080:80 \
+  -e PIO_BOARDS="esp32,esp32c3,esp32s3,pico,bluepill" \
+  -v lioslab-pio:/usr/share/nginx/html/pio \
+  --name lioslab ghcr.io/liostech/lioslab:latest
 ```
 
 Or with Docker Compose:
 ```sh
-docker compose up -d
+PIO_BOARDS="esp32,pico" docker compose up -d
 ```
 
 ### Static Build (Cloudflare Pages, Vercel, Netlify, Nginx, Caddy)
