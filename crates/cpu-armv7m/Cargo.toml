@@ -1,0 +1,8 @@
+[package]
+name = "cpu-armv7m"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lio-core = { path = "../lio-core" }

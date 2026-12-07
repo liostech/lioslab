@@ -1,0 +1,13 @@
+[package]
+name = "lio-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lio-core = { path = "../lio-core" }
+soc-rp2040 = { path = "../soc-rp2040" }
+soc-avr = { path = "../soc-avr" }
+soc-esp = { path = "../soc-esp" }
+soc-bcm2837 = { path = "../soc-bcm2837" }
+soc-stm32f1 = { path = "../soc-stm32f1" }

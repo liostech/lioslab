@@ -1,0 +1,9 @@
+[package]
+name = "soc-bcm2837"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lio-core = { path = "../lio-core" }
+cpu-aarch64 = { path = "../cpu-aarch64" }

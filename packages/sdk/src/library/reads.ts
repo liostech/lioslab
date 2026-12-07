@@ -1,0 +1,61 @@
+// What a test reads of each part with the `shown` probe: `{probe: "shown", part, key}`.
+// Parts that only take input (sensors, buttons) are set by tests, not read; wires
+// and passive parts are read with `volts` and `amps`.
+
+const LED: [string, string][] = [["on", "1 when lit, else 0"], ["bright", "brightness 0 to 1"]];
+const SCREEN: [string, string][] = [
+  ["on", "1 when the display is on and powered"],
+  ["lit", "how many pixels are lit"],
+  ["text", "text drawn in the built-in 5×8 font (size 1 to 4), lines from the top joined by \\n; read with contains"],
+];
+const NEO = (n: number): [string, string][] => [["lit", "how many LEDs are lit"], ...Array.from({ length: Math.min(n, 3) }, (_, i): [string, string] => [`led${i}`, `colour sent to LED ${i}, "#rrggbb"`]), ...(n > 3 ? [[`led3 … led${n - 1}`, "the same for the others"] as [string, string]] : [])];
+
+export const READS: Record<string, [string, string][]> = {
+  led: LED,
+  "onboard-led": LED,
+  "rgb-led": [["on", "1 when lit"], ["r", "red 0 to 1"], ["g", "green 0 to 1"], ["b", "blue 0 to 1"]],
+  "onboard-rgb": [["color", "colour sent, \"#rrggbb\""], ["lit", "1 when lit"]],
+  "traffic-light": [["red", "1 when lit"], ["yellow", "1 when lit"], ["green", "1 when lit"]],
+  "led-bar": [["lit", "segments as \"1110000000\", segment 1 first"], ["count", "how many are lit"]],
+  buzzer: [["hz", "frequency it sounds, 0 when quiet (same as the tone probe)"]],
+  max98357a: [["active", "1 while playing I2S audio, else 0"], ["rms", "audio loudness 0 to 100"], ["rate", "I2S sample rate in Hz"]],
+  inmp441: [["rms", "captured microphone loudness 0 to 100"]],
+  relay: [["on", "1 when the coil pulls: COM joined to NO"]],
+  motor: [["speed", "turns a second, + one way and − the other"]],
+  servo: [["angle", "horn angle in degrees, 0 to 180"]],
+  stepper: [["steps", "half steps from the start, 4096 a turn, + clockwise"], ["angle", "degrees from the start, whole turns counted"]],
+  a4988: [["steps", "whole steps from the start, 200 a turn"], ["angle", "degrees from the start, whole turns counted"]],
+  pca9685: [["ch0 … ch15", "share of the period each channel is high, 0 to 1"], ["us0 … us15", "pulse width in µs"], ["hz", "PWM frequency"]],
+  ws2812: NEO(8),
+  neoring: NEO(16),
+  neomatrix: [["lit", "how many LEDs are lit"], ["rows", "8 rows of 0 and 1, top first, joined by /"]],
+  max7219: [["lit", "how many LEDs are lit"], ["rows", "8 rows of 0 and 1, top first, joined by /"]],
+  ssd1306: SCREEN,
+  sh1106: SCREEN,
+  pcd8544: SCREEN,
+  ili9341: SCREEN,
+  "ili9341-touch": [...SCREEN, ["touched", "1 while touched"], ["x", "touch X coordinate"], ["y", "touch Y coordinate"]],
+  "cyd-display": [...SCREEN, ["touched", "1 while touched"], ["x", "touch X coordinate"], ["y", "touch Y coordinate"]],
+  "cyd-rgb": [["on", "1 when lit"], ["r", "red 0 or 1"], ["g", "green 0 or 1"], ["b", "blue 0 or 1"]],
+  "cyd-ldr": [["light", "ambient light percentage, 0 to 100"]],
+  "cyd-sdcard": [["files", "names on the card, joined by commas"], ["file:NAME.TXT", "text of that file (first 4000 characters)"]],
+  "cyd-speaker": [["hz", "frequency played on IO26, 0 when quiet"]],
+  max30102: [["bpm", "heart rate in BPM"], ["spo2", "blood oxygen SpO2 percentage"]],
+  vl53l0x: [["mm", "distance in millimeters"]],
+  "lora-sx1278": [["tx", "last transmitted payload"], ["rx", "last received payload"], ["txCount", "transmitted packets"], ["rxCount", "received packets"]],
+  nrf24l01: [["tx", "last transmitted payload"], ["rx", "last received payload"], ["txCount", "transmitted packets"], ["rxCount", "received packets"]],
+  mcp2515: [["txId", "last transmitted CAN ID"], ["tx", "last transmitted frame bytes (hex)"], ["rxId", "last received CAN ID"], ["rx", "last received frame bytes (hex)"]],
+  st7735: SCREEN,
+  st7789: SCREEN,
+  "st7789-320": SCREEN,
+  lcd1602: [["text", "both rows joined by \\n, 16 characters each"], ["line1", "row 1"], ["line2", "row 2"], ["backlight", "1 when lit"]],
+  "lcd1602-i2c": [["text", "both rows joined by \\n, 16 characters each"], ["line1", "row 1"], ["line2", "row 2"], ["backlight", "1 when lit"]],
+  "lcd2004-i2c": [["text", "four rows joined by \\n, 20 characters each"], ["line1 … line4", "each row"], ["backlight", "1 when lit"]],
+  "seven-segment": [["text", "the digit or letter it reads as, \".\" after it for DP"]],
+  "four-digit": [["text", "the four characters as they read"]],
+  tm1637: [["text", "the four digits, with \":\" when the colon is lit, as in \"12:34\""]],
+  supply: [["volts", "voltage set"]],
+  "logic-probe": [["volts", "voltage measured, \"--\" when floating"]],
+  multimeter: [["volts", "in V mode"], ["ma", "in mA mode"], ["ohms", "in Ω mode, \"OL\" when open"]],
+  sdcard: [["files", "names on the card, joined by commas"], ["file:NAME.TXT", "text of that file (first 4000 characters)"]],
+};

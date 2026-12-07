@@ -1,0 +1,26 @@
+[package]
+name = "lio-abi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["rp2040"]
+rp2040 = ["dep:soc-rp2040"]
+avr = ["dep:soc-avr"]
+esp = ["dep:soc-esp"]
+bcm = ["dep:soc-bcm2837"]
+stm32 = ["dep:soc-stm32f1"]
+nrf52 = ["dep:soc-nrf52"]
+
+[dependencies]
+lio-core = { path = "../lio-core" }
+soc-rp2040 = { path = "../soc-rp2040", optional = true }
+soc-avr = { path = "../soc-avr", optional = true }
+soc-bcm2837 = { path = "../soc-bcm2837", optional = true }
+soc-esp = { path = "../soc-esp", optional = true }
+soc-stm32f1 = { path = "../soc-stm32f1", optional = true }
+soc-nrf52 = { path = "../soc-nrf52", optional = true }
+
+[lib]
+crate-type = ["cdylib", "rlib"]

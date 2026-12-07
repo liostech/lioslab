@@ -1,0 +1,34 @@
+name: Board or Component Request
+description: Request support for a new microcontroller board, sensor, display, or IC
+title: "[Request]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Type
+      options:
+        - New Component / Sensor / Display / IC
+        - New Microcontroller Board
+        - New SoC Peripheral / Protocol
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Exact Model Name
+      placeholder: e.g. INA226, ST7796S, Teensy 4.0, ESP32-S2
+    validations:
+      required: true
+  - type: input
+    id: datasheet
+    attributes:
+      label: Datasheet / Pinout / Reference URL
+      placeholder: https://...
+  - type: textarea
+    id: details
+    attributes:
+      label: Use Case & Expected Behavior
+      description: Which libraries (Arduino / MicroPython) should work with it?
+    validations:
+      required: true

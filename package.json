@@ -1,0 +1,31 @@
+{
+  "name": "lioslab",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://lioslab.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/liostech/lioslab.git"
+  },
+  "bugs": "https://github.com/liostech/lioslab/issues",
+  "workspaces": [
+    "packages/sdk",
+    "packages/ui",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm -w @lioslab/web run dev",
+    "build": "npm -w @lioslab/web run build",
+    "build:wasm": "sh scripts/build-wasm.sh",
+    "build:firmware": "sh firmware/blink/build.sh && sh firmware/bare/build.sh target/bare",
+    "typecheck": "tsc -p packages/sdk && tsc -p packages/ui && tsc -p apps/web && tsc -p apps/web/test",
+    "test": "cargo test --release && node --experimental-strip-types --test packages/sdk/test/*.test.ts apps/web/test/store.test.ts apps/web/test/compile.test.ts apps/web/test/pio.test.ts apps/web/test/libraries.test.ts apps/web/test/lang.test.ts",
+    "test:e2e": "node --experimental-strip-types --test apps/web/test/e2e.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vite": "^6.0.0"
+  }
+}

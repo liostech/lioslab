@@ -1,0 +1,10 @@
+[package]
+name = "soc-rp2040"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lio-core = { path = "../lio-core" }
+cpu-armv6m = { path = "../cpu-armv6m" }
+cpu-armv7m = { path = "../cpu-armv7m" }

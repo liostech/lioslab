@@ -1,0 +1,8 @@
+node_modules
+**/node_modules
+target
+.git
+Claude outputs
+apps/web/public/pio
+**/dist
+*.db

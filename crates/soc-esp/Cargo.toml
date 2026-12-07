@@ -1,0 +1,10 @@
+[package]
+name = "soc-esp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lio-core = { path = "../lio-core" }
+cpu-rv32 = { path = "../cpu-rv32" }
+cpu-xtensa = { path = "../cpu-xtensa" }

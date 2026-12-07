@@ -1,0 +1,12 @@
+target/
+node_modules/
+dist/
+*.elf
+.DS_Store
+firmware/**/build/
+Claude outputs/
+apps/web/public/pio/
+.wrangler/
+*.db
+*.db-*
+.env

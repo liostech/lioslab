@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust CPU & SoC Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Rust test suite
+        run: cargo test --release
+      - name: Verify WASM engine builds
+        run: sh scripts/build-wasm.sh
+
+  web:
+    name: TypeScript, SDK & Web Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Run SDK & Web tests
+        run: |
+          node --experimental-strip-types --test \
+            packages/sdk/test/units.test.ts \
+            packages/sdk/test/audit-matrix.test.ts \
+            packages/sdk/test/deploy.test.ts \
+            packages/sdk/test/robust.test.ts \
+            packages/sdk/test/dwarf.test.ts \
+            packages/sdk/test/cyd.test.ts \
+            packages/sdk/test/nextgen-chips.test.ts \
+            apps/web/test/store.test.ts \
+            apps/web/test/compile.test.ts \
+            apps/web/test/pio.test.ts \
+            apps/web/test/libraries.test.ts \
+            apps/web/test/lang.test.ts
+      - name: Build production web app
+        run: npm run build

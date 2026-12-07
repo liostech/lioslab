@@ -1,0 +1,66 @@
+apps/web/public ships some binaries that other people wrote or that contain
+their code:
+
+roms/rp2040.bin               RP2040 boot ROM. Raspberry Pi (Trading) Ltd.,
+                              BSD-3-Clause, github.com/raspberrypi/pico-bootrom-rp2040
+roms/esp32.bin, esp32c3.bin,  Mask-ROM images, flattened by scripts/build-rom.py.
+esp32s3.bin                   Espressif Systems, Apache-2.0,
+                              github.com/espressif/esp-rom-elfs
+boot/esp32*.bin               ESP-IDF second-stage boot loader and partition table
+                              as built by arduino-esp32. Espressif Systems, Apache-2.0
+demos/*-esp32*.bin            Our sketches linked with arduino-esp32 (LGPL-2.1) and
+                              ESP-IDF (Apache-2.0)
+demos/*-uno.hex, *-mega.hex   Our sketches linked with the Arduino AVR core and
+                              libraries (LGPL-2.1)
+
+The sources of the sketches are in firmware/arduino; scripts/build-arduino.sh
+relinks them against any version of those cores.
+
+apps/web/public/avr and apps/web/src/avr/tools: the AVR compiler
+  GCC 7.3.0 with Arduino's patches and GNU binutils 2.42 (GPL-3.0, libgcc with
+  the runtime library exception), built as WebAssembly by
+  https://github.com/startabit/avr-gcc-wasm, release v1. That release has the
+  build scripts and all of the source code. scripts/build-avr.py checks the
+  files against their SHA-256 sums.
+  uno.z, mega.z and headers.z: the Arduino AVR core 1.8.8 (LGPL-2.1 or later,
+  https://github.com/arduino/ArduinoCore-avr), avr-libc (modified BSD) and
+  libgcc from Arduino's avr-gcc 7.3.0-atmel3.6.1-arduino7.
+  libs/: Arduino libraries as source code, each under its own licence (in its
+  files, or in licence/ inside its archive); libs.json has their origins.
+
+The page's text editor is CodeMirror 6 (MIT), https://codemirror.net
+
+UI templating uses lit-html (BSD-3-Clause, Copyright Google LLC), https://lit.dev
+
+unkernel (https://github.com/pithings/unkernel, an npm dependency) is MIT; the Linux
+kernel it carries, which ends up in the built page, is GPL-2.0.
+
+apps/web/public/pio (not in the repository; made by scripts/build-pio.mjs): an
+image of Alpine Linux (packages under their own licences, among them GPL-2.0),
+PlatformIO (Apache-2.0), Espressif's GCC (GPL-3.0 with the runtime library
+exception) and arduino-esp32 (LGPL-2.1). Who passes the image on has to offer
+the sources of what is GPL in it.
+
+Icons of the pages and the bench: Lucide, https://lucide.dev, ISC License,
+Copyright (c) Lucide Icons and Contributors. Parts are from Feather, MIT License.
+
+Physical package dimensions (millimeters and pin pitches) referenced in
+.claude/skills/real-part/references/ were cross-checked against manufacturer
+datasheets and the KiCad Footprint Libraries
+(https://gitlab.com/kicad/libraries/kicad-footprints, CC-BY-SA-4.0 with the
+KiCad library exception). All SVG artwork in packages/sdk is original.
+
+The per-project `libraries.txt` manifest parser in apps/web/src/libraries/manifest.ts
+is an independent implementation compatible with the `libraries.txt` convention
+popularized by Wokwi (https://wokwi.com). No third-party simulator source code
+or artwork is included in this repository.
+
+apps/web/public/runtimes/micropython-*.bin, micropython-pico.uf2:
+  MicroPython (MIT License, https://github.com/micropython/micropython) and
+  LVGL (MIT License, https://github.com/lvgl/lvgl), built as firmware images
+  for the emulated ESP32, ESP32-C3, ESP32-S3, and RP2040 targets.
+
+Licensing:
+  Lioslab is dual-licensed under the GNU Affero General Public License v3.0
+  (see LICENSE) and a Commercial License offered by Liostech for organizations
+  that need proprietary embedding, white-labeling, or closed-source hosting.

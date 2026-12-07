@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report an emulator bug, peripheral discrepancy, or UI issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board / Chip
+      options:
+        - Arduino Uno / Nano / Mega / ATtiny85
+        - ESP32 / ESP32-CAM / ESP32 CYD / M5Stack Core
+        - ESP32-C3 / SuperMini / XIAO C3
+        - ESP32-S3 / Nano ESP32 / XIAO S3 / Cardputer
+        - ESP32-C6 / H2 / P4
+        - Raspberry Pi Pico / Pico W / Pico 2 / Badger 2350 / Galactic Unicorn
+        - STM32 Blue Pill / Black Pill (F411)
+        - BBC micro:bit V2 (nRF52833)
+        - Raspberry Pi 3 B
+        - Circuit-only / Custom part / UI
+    validations:
+      required: true
+  - type: dropdown
+    id: framework
+    attributes:
+      label: Framework / Language
+      options:
+        - Arduino C++
+        - MicroPython
+        - ESP-IDF / Pico SDK / Bare-metal ELF/BIN
+        - Rust (esp-hal / rp-hal / embassy)
+        - N/A (UI or analog circuit)
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior vs. what happened in Lioslab.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Sketch / Project JSON / Crash Dump
+      description: Paste your minimal sketch, exported diagram JSON, or serial crash dump (e.g. Guru Meditation / HardFault).
+      render: text

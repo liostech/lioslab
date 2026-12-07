@@ -1,0 +1,13 @@
+services:
+  lioslab:
+    image: ghcr.io/liostech/lioslab:latest
+    # To build from local source instead of pulling the prebuilt GHCR image:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+    # Optional: mount locally built PlatformIO squashfs compiler images (scripts/build-pio.mjs)
+    # volumes:
+    #   - ./apps/web/public/pio:/usr/share/nginx/html/pio:ro

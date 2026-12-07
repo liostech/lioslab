@@ -1,0 +1,9 @@
+[package]
+name = "soc-nrf52"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cpu-armv7m = { path = "../cpu-armv7m" }
+lio-core = { path = "../lio-core" }
