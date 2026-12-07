@@ -8,6 +8,8 @@ Pick from **31 boards** across **6 CPU architectures**, wire **122 real-physics 
 - **Source code:** [github.com/liostech/lioslab](https://github.com/liostech/lioslab)
 - **License:** Dual-licensed under [GNU AGPL-3.0](LICENSE) and Commercial License (see [License](#license))
 
+![Lioslab — Two ESP32-S3 boards running live in multi-board lockstep with SSD1306 OLED, BME280, virtual Wi-Fi TCP traffic, and LEDs](docs/assets/hero.png)
+
 ---
 
 ## Highlights
