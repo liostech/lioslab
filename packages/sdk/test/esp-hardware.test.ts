@@ -150,7 +150,7 @@ test("Real current draw (INMP441, MAX98357A, SG90) and 3.3 V brownout overload w
 test("Standalone ov2640-module and onboard xiao-esp32s3-sense camera accept live host JPEG frames", async () => {
   const mod = LIBRARY["ov2640-module"];
   assert.ok(mod, "ov2640-module should be registered in LIBRARY");
-  assert.equal(mod.category, "Sensors");
+  assert.equal(mod.category, "Sensor");
   assert.equal(mod.pins.length, 16);
 
   const rig = await Rig.make("xiao-esp32s3-sense", file(`runtimes/${MICROPYTHON_RUNTIMES.esp32s3.file}`), {
