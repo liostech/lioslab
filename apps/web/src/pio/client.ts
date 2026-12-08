@@ -103,11 +103,28 @@ export function writing(files: Map<string, Uint8Array>): string {
   return [...dirs].filter(Boolean).map((d) => `mkdir -p '${d}'\n`).join("") + out.join("");
 }
 
+/** Auto-initializes ESP32-S3 Quad PSRAM before setup() so CAMERA_FB_IN_PSRAM and heap_caps_malloc(MALLOC_CAP_SPIRAM) work out of the box. */
+const ESP32S3_PSRAM_PRELUDE = `extern "C" {
+  int esp_psram_init(void);
+  bool esp_psram_is_initialized(void);
+  int esp_psram_extram_add_to_heap_allocator(void);
+}
+__attribute__((constructor(101))) static void __lioslab_esp32s3_psram_init(void) {
+  if (!esp_psram_is_initialized() && esp_psram_init() == 0) {
+    esp_psram_extram_add_to_heap_allocator();
+  }
+}
+`;
+
 /** What goes into the project: the sketch as PlatformIO wants it, and the person's libraries. */
-export function projectFiles(files: SourceFile[], extra: LibraryInfo[]): Map<string, Uint8Array> {
+export function projectFiles(files: SourceFile[], extra: LibraryInfo[], board?: string): Map<string, Uint8Array> {
   const enc = new TextEncoder();
   const code = files.filter((f) => !/\.(?:txt|md|json)$/i.test(f.name));
-  const out = new Map<string, Uint8Array>([["src/sketch.cpp", enc.encode(merge(code))]]);
+  const merged = merge(code);
+  const sketchCpp = board === "esp32s3" && !merged.includes("__lioslab_esp32s3_psram_init")
+    ? `${merged}\n${ESP32S3_PSRAM_PRELUDE}`
+    : merged;
+  const out = new Map<string, Uint8Array>([["src/sketch.cpp", enc.encode(sketchCpp)]]);
   for (const f of code) {
     if (f.name.endsWith(".ino")) continue;
     const dest = /^(?:src|include|lib)\//.test(f.name) ? f.name : `src/${f.name}`;
@@ -281,7 +298,7 @@ export class PioClient {
     extra = [...extra, ...(await this.offered(files, extra))];
     const info = await this.available(board);
     const builtVersion = info?.built ?? 0;
-    const project = projectFiles(files, extra);
+    const project = projectFiles(files, extra, board);
     const artKey = artifactKey(board, builtVersion, project);
 
     // Tier 1: Exact binary artifact cache (instant <10 ms, does NOT boot or disturb any running VM!).

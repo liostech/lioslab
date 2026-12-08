@@ -47,8 +47,19 @@ export class Net {
   }
 }
 
+/** Fast numeric discriminant for two-terminal elements (avoids hot-loop `instanceof` checks). */
+const ElemKind = {
+  Resistor: 0,
+  Diode: 1,
+  Capacitor: 2,
+  Cell: 3,
+  Inductor: 4,
+} as const;
+type ElemKindValue = (typeof ElemKind)[keyof typeof ElemKind];
+
 /** Two-terminal element. */
 export abstract class Element {
+  readonly kind: ElemKindValue = ElemKind.Resistor;
   a: Net | null = null;
   b: Net | null = null;
   circuit: Circuit | null = null;
@@ -127,12 +138,15 @@ export class Switch extends Resistor {
     return this.ohms !== Infinity;
   }
   setClosed(on: boolean): void {
+    const was = this.closed;
     this.set(on ? 0.05 : Infinity);
+    if (was !== this.closed && this.circuit) this.circuit.switchGen++;
   }
 }
 
 /** Anode a, cathode b. */
 export class Diode extends Element {
+  override readonly kind = ElemKind.Diode;
   readonly vf: number;
   readonly rs: number;
   on = false;
@@ -148,6 +162,7 @@ export class Diode extends Element {
  * a is the plus end, behind `ohms` of its own. Cells in series add up.
  */
 export class Cell extends Element {
+  override readonly kind = ElemKind.Cell;
   private v: number;
   private r: number;
   constructor(mv: number, ohms: number) {
@@ -174,6 +189,7 @@ export class Cell extends Element {
 const ESR = 0.2;
 
 export class Capacitor extends Element {
+  override readonly kind = ElemKind.Capacitor;
   readonly farads: number;
   /** Charged to, in millivolts from a to b. */
   mv = 0;
@@ -200,6 +216,7 @@ const KICK_MV = 60_000;
 
 /** Between its steps it is a current source. */
 export class Inductor extends Element {
+  override readonly kind = ElemKind.Inductor;
   readonly henries: number;
   readonly ohms: number;
   /** Milliamps in the coil, from a to b. */
@@ -571,16 +588,23 @@ export class Regulator extends Device {
 class Group {
   nets: Net[] = [];
   elements: Element[] = [];
+  diodes: Diode[] = [];
+  cells: Cell[] = [];
   caps: Capacitor[] = [];
   coils: Inductor[] = [];
   devices: Device[] = [];
   /** Something in it reaches a supply rail. */
   railed = false;
+  /** Row index of an unanchored Cell's negative net, or -1. */
+  anchorRow = -1;
   /** When these were brought up to date, and their next step. */
   since = 0;
   step: { dead: boolean } | null = null;
   hasDiode = false;
   matrix = new Float64Array(0);
+  values = new Float64Array(0);
+  driven = new Uint8Array(0);
+  stamp: Stamp | null = null;
   queued = false;
 }
 
@@ -591,12 +615,19 @@ export class Circuit {
   now = 0;
   /** Mid-scale threshold for digital readers. */
   vcc = 3300;
+  /** Monotonic generation counter incremented whenever a Switch changes closed/open state. */
+  switchGen = 0;
   onFault: (net: Net, message: string | null) => void = () => {};
   /** Cycles per second, and a way to be called later. */
   hz = () => 1;
   later: (us: number, fn: () => void) => { dead: boolean } = () => ({ dead: false });
   private queue: Net[] = [];
   private settling = false;
+
+  /** True when at least one net is queued to be solved. */
+  get dirty(): boolean {
+    return this.queue.length > 0;
+  }
 
   net(): Net {
     const n = new Net(this.nets.length);
@@ -657,9 +688,17 @@ export class Circuit {
       if (g) {
         g.elements.push(e);
         if (e.a!.rail !== null || e.b!.rail !== null) g.railed = true;
-        if (e instanceof Diode) g.hasDiode = true;
-        if (e instanceof Capacitor) g.caps.push(e);
-        if (e instanceof Inductor) g.coils.push(e);
+        if (e.kind === ElemKind.Diode) {
+          g.hasDiode = true;
+          g.diodes.push(e as Diode);
+        } else if (e.kind === ElemKind.Cell) {
+          g.cells.push(e as Cell);
+          if (g.anchorRow < 0 && e.b!.rail === null) g.anchorRow = e.b!.row;
+        } else if (e.kind === ElemKind.Capacitor) {
+          g.caps.push(e as Capacitor);
+        } else if (e.kind === ElemKind.Inductor) {
+          g.coils.push(e as Inductor);
+        }
       } else {
         // Straight across two supplies: nothing to solve.
         const v = e.a!.rail! - e.b!.rail!;
@@ -677,7 +716,13 @@ export class Circuit {
       const least = Math.min(...g.caps.map((c) => c.farads));
       for (const c of g.coils) c.floor = 4e-12 / least;
     }
-    for (const g of groups.values()) g.matrix = new Float64Array(g.nets.length * (g.nets.length + 1));
+    for (const g of groups.values()) {
+      const n = g.nets.length;
+      g.matrix = new Float64Array(n * (n + 1));
+      g.values = new Float64Array(n);
+      g.driven = new Uint8Array(n);
+      g.stamp = g.devices.length ? new Stamp(g.matrix, n) : null;
+    }
     for (const n of this.nets) this.touch(n);
   }
 
@@ -698,7 +743,7 @@ export class Circuit {
   /** Solve everything touched, and whatever listeners touch in response. */
   settle(now: number): void {
     this.now = now;
-    if (this.settling) return;
+    if (this.settling || this.queue.length === 0) return;
     this.settling = true;
     let budget = 5000;
     try {
@@ -707,7 +752,7 @@ export class Circuit {
         net.queued = false;
         if (--budget < 0) {
           this.onFault(net, "circuit oscillates: its parts keep changing each other at the same instant");
-          for (const n of this.queue.slice(i)) n.queued = false;
+          for (let j = i; j < this.queue.length; j++) this.queue[j].queued = false;
           break;
         }
         if (net.rail !== null) this.solveRail(net);
@@ -720,7 +765,7 @@ export class Circuit {
         } else this.solveNet(net);
       }
     } finally {
-      this.queue = [];
+      this.queue.length = 0;
       this.settling = false;
     }
   }
@@ -786,63 +831,100 @@ export class Circuit {
     }
     // Batteries with nothing to say where 0 V is: their minus end is, as
     // people at a bench take it.
-    if (!anchored) {
-      const cell = group.elements.find((e) => e instanceof Cell && e.b!.rail === null);
-      if (cell) m[cell.b!.row * w + cell.b!.row] += 1;
+    if (!anchored && group.anchorRow >= 0) {
+      m[group.anchorRow * w + group.anchorRow] += 1;
     }
-    for (const e of group.elements) {
+    const elems = group.elements;
+    for (let ei = 0; ei < elems.length; ei++) {
+      const e = elems[ei];
       const a = e.a!;
       const b = e.b!;
       let g: number;
       let vf = 0;
-      if (e instanceof Diode) {
-        if (!e.on) continue;
-        g = 1 / e.rs;
-        vf = e.vf;
-      } else if (e instanceof Capacitor) {
-        g = 1 / ESR;
-        vf = e.mv;
-      } else if (e instanceof Cell) {
-        g = 1 / e.ohms;
-        vf = e.mv;
-      } else if (e instanceof Inductor) {
-        g = 1 / COIL_OHMS;
-        vf = -e.ma * COIL_OHMS;
-      } else g = (e as Resistor).g;
+      switch (e.kind) {
+        case ElemKind.Diode: {
+          const d = e as Diode;
+          if (!d.on) continue;
+          g = 1 / d.rs;
+          vf = d.vf;
+          break;
+        }
+        case ElemKind.Capacitor: {
+          g = 1 / ESR;
+          vf = (e as Capacitor).mv;
+          break;
+        }
+        case ElemKind.Cell: {
+          const c = e as Cell;
+          g = 1 / c.ohms;
+          vf = c.mv;
+          break;
+        }
+        case ElemKind.Inductor: {
+          g = 1 / COIL_OHMS;
+          vf = -(e as Inductor).ma * COIL_OHMS;
+          break;
+        }
+        default:
+          g = (e as Resistor).g;
+          break;
+      }
       if (g === 0) continue;
       if (a.rail === null) {
-        m[a.row * w + a.row] += g;
-        m[a.row * w + n] += g * vf;
-        if (b.rail === null) m[a.row * w + b.row] -= g;
-        else m[a.row * w + n] += g * b.rail;
+        const ra = a.row * w;
+        m[ra + a.row] += g;
+        m[ra + n] += g * vf;
+        if (b.rail === null) m[ra + b.row] -= g;
+        else m[ra + n] += g * b.rail;
       }
       if (b.rail === null) {
-        m[b.row * w + b.row] += g;
-        m[b.row * w + n] -= g * vf;
-        if (a.rail === null) m[b.row * w + a.row] -= g;
-        else m[b.row * w + n] += g * a.rail;
+        const rb = b.row * w;
+        m[rb + b.row] += g;
+        m[rb + n] -= g * vf;
+        if (a.rail === null) m[rb + a.row] -= g;
+        else m[rb + n] += g * a.rail;
       }
     }
-    const st = new Stamp(m, n);
-    for (const d of group.devices) d.stamp(st);
+    if (group.stamp) {
+      const st = group.stamp;
+      for (let di = 0; di < group.devices.length; di++) group.devices[di].stamp(st);
+    }
     // Controlled sources spoil the diagonal: take the largest pivot.
+    const hasDevices = group.devices.length > 0;
     for (let c = 0; c < n; c++) {
-      if (group.devices.length) {
+      const rc = c * w;
+      if (hasDevices) {
         let best = c;
-        for (let r = c + 1; r < n; r++) if (Math.abs(m[r * w + c]) > Math.abs(m[best * w + c])) best = r;
-        if (best !== c) for (let k = c; k <= n; k++) [m[c * w + k], m[best * w + k]] = [m[best * w + k], m[c * w + k]];
+        let bestAbs = Math.abs(m[rc + c]);
+        for (let r = c + 1; r < n; r++) {
+          const v = Math.abs(m[r * w + c]);
+          if (v > bestAbs) {
+            bestAbs = v;
+            best = r;
+          }
+        }
+        if (best !== c) {
+          const rb = best * w;
+          for (let k = c; k <= n; k++) {
+            const tmp = m[rc + k];
+            m[rc + k] = m[rb + k];
+            m[rb + k] = tmp;
+          }
+        }
       }
-      const p = m[c * w + c];
+      const p = m[rc + c];
       for (let r = c + 1; r < n; r++) {
-        const f = m[r * w + c] / p;
+        const rr = r * w;
+        const f = m[rr + c] / p;
         if (f === 0) continue;
-        for (let k = c; k <= n; k++) m[r * w + k] -= f * m[c * w + k];
+        for (let k = c; k <= n; k++) m[rr + k] -= f * m[rc + k];
       }
     }
     for (let r = n - 1; r >= 0; r--) {
-      let v = m[r * w + n];
-      for (let k = r + 1; k < n; k++) v -= m[r * w + k] * m[k * w + n];
-      m[r * w + n] = v / m[r * w + r];
+      const rr = r * w;
+      let v = m[rr + n];
+      for (let k = r + 1; k < n; k++) v -= m[rr + k] * m[k * w + n];
+      m[rr + n] = v / m[rr + r];
     }
   }
 
@@ -850,60 +932,91 @@ export class Circuit {
     const n = group.nets.length;
     const w = n + 1;
     const m = group.matrix;
-    this.charge(group);
+    if (group.caps.length || group.coils.length) this.charge(group);
     const volt = (x: Net) => (x.rail === null ? m[x.row * w + n] : x.rail);
     const passes = group.devices.length ? 300 : 40;
+    const diodes = group.diodes;
+    const devices = group.devices;
     for (let pass = 0; pass < passes; pass++) {
       this.linear(group);
-      if (!group.hasDiode && !group.devices.length) break;
+      if (!group.hasDiode && !devices.length) break;
       // Flip one state at a time, the worst violation first; that converges
       // where flipping all of them can cycle. Devices on Newton's method move
       // their working points all together.
       let flip: (() => void) | null = null;
+      let flipDiode: Diode | null = null;
       let by = 1e-3;
       let moved = false;
-      for (const e of group.elements) {
-        if (!(e instanceof Diode)) continue;
-        const over = volt(e.a!) - volt(e.b!) - e.vf;
+      for (let di = 0; di < diodes.length; di++) {
+        const e = diodes[di];
+        const va = e.a!.rail === null ? m[e.a!.row * w + n] : e.a!.rail;
+        const vb = e.b!.rail === null ? m[e.b!.row * w + n] : e.b!.rail;
+        const over = va - vb - e.vf;
         const bad = e.on ? -over : over;
         if (bad > by) {
           by = bad;
-          flip = () => (e.on = !e.on);
+          flipDiode = e;
+          flip = null;
         }
       }
-      for (const d of group.devices) {
-        const r = d.review(volt);
+      for (let di = 0; di < devices.length; di++) {
+        const r = devices[di].review(volt);
         if (r.moved) moved = true;
         else if (r.flip && r.bad > by) {
           by = r.bad;
           flip = r.flip;
+          flipDiode = null;
         }
       }
-      if (flip) flip();
+      if (flipDiode) flipDiode.on = !flipDiode.on;
+      else if (flip) flip();
       else if (!moved) break;
     }
-    for (const d of group.devices) d.finish(volt);
+    for (let di = 0; di < devices.length; di++) devices[di].finish(volt);
     const driven = this.reach(group);
-    for (const e of group.elements) {
-      const va = e.a!.rail ?? m[e.a!.row * w + n];
-      const vb = e.b!.rail ?? m[e.b!.row * w + n];
-      const ma = e instanceof Capacitor ? (va - vb - e.mv) / ESR : e instanceof Cell ? (va - vb - e.mv) / e.ohms : e instanceof Diode ? (e.on ? Math.max(0, (va - vb - e.vf) / e.rs) : 0) : e instanceof Inductor ? e.ma + (va - vb) / COIL_OHMS : (va - vb) * (e as Resistor).g;
-      e.setCurrent(ma, this.now);
-      if (e instanceof Inductor) {
-        e.mv = va - vb;
-        if (Math.abs(e.mv) > Math.max(KICK_MV, e.worst)) {
-          e.worst = Math.abs(e.mv);
-          e.onKick(e.mv);
+    const elems = group.elements;
+    for (let ei = 0; ei < elems.length; ei++) {
+      const e = elems[ei];
+      const va = e.a!.rail === null ? m[e.a!.row * w + n] : e.a!.rail;
+      const vb = e.b!.rail === null ? m[e.b!.row * w + n] : e.b!.rail;
+      let ma: number;
+      switch (e.kind) {
+        case ElemKind.Capacitor:
+          ma = (va - vb - (e as Capacitor).mv) / ESR;
+          break;
+        case ElemKind.Cell:
+          ma = (va - vb - (e as Cell).mv) / (e as Cell).ohms;
+          break;
+        case ElemKind.Diode: {
+          const d = e as Diode;
+          ma = d.on ? Math.max(0, (va - vb - d.vf) / d.rs) : 0;
+          break;
         }
+        case ElemKind.Inductor: {
+          const l = e as Inductor;
+          ma = l.ma + (va - vb) / COIL_OHMS;
+          l.mv = va - vb;
+          if (Math.abs(l.mv) > Math.max(KICK_MV, l.worst)) {
+            l.worst = Math.abs(l.mv);
+            l.onKick(l.mv);
+          }
+          break;
+        }
+        default:
+          ma = (va - vb) * (e as Resistor).g;
+          break;
       }
+      e.setCurrent(ma, this.now);
     }
-    const values = group.nets.map((_, r) => m[r * w + n]);
+    const values = group.values;
+    for (let r = 0; r < n; r++) values[r] = m[r * w + n];
     const moving = group.caps.length + group.coils.length > 0 && this.plan(group);
-    group.nets.forEach((net, r) => {
+    for (let r = 0; r < n; r++) {
+      const net = group.nets[r];
       this.update(net, driven[r] ? values[r] : 0, !driven[r]);
       // The rush into a capacitor is short.
       if (!moving) this.check(net);
-    });
+    }
   }
 
   /** Bring a group's coils and capacitors up to now. */
@@ -913,6 +1026,13 @@ export class Circuit {
     if (dt <= 0) return;
     // Capacitors feel what the coils have just become: that keeps the energy
     // of the two ringing together from growing.
+    if (group.coils.length === 0) {
+      for (let i = 0; i < group.caps.length; i++) {
+        const c = group.caps[i];
+        if (c.seen > 0) c.mv += c.current * c.seen * (1 - Math.exp(-dt / c.tau));
+      }
+      return;
+    }
     const extra = group.caps.map(() => 0);
     for (const l of group.coils) {
       const d = l.gap * (1 - Math.exp(-dt / l.tau));
@@ -970,32 +1090,50 @@ export class Circuit {
   }
 
   /** Which nets of a group have a conducting path to some source. */
-  private reach(group: Group): boolean[] {
-    const ok = group.nets.map((n) => n.sources.some((s) => s.g > 0));
-    // A cell drives what it touches, whether or not anything else does.
-    for (const e of group.elements) {
-      if (!(e instanceof Cell)) continue;
-      if (e.a!.rail === null) ok[e.a!.row] = true;
-      if (e.b!.rail === null) ok[e.b!.row] = true;
+  private reach(group: Group): Uint8Array {
+    const ok = group.driven;
+    const nets = group.nets;
+    for (let r = 0; r < nets.length; r++) {
+      let has = 0;
+      const srcs = nets[r].sources;
+      for (let si = 0; si < srcs.length; si++) {
+        if (srcs[si].g > 0) {
+          has = 1;
+          break;
+        }
+      }
+      ok[r] = has;
     }
-    const links = group.devices.flatMap((d) => d.links());
+    // A cell drives what it touches, whether or not anything else does.
+    for (let ci = 0; ci < group.cells.length; ci++) {
+      const e = group.cells[ci];
+      if (e.a!.rail === null) ok[e.a!.row] = 1;
+      if (e.b!.rail === null) ok[e.b!.row] = 1;
+    }
+    const links = group.devices.length ? group.devices.flatMap((d) => d.links()) : null;
+    const elems = group.elements;
     for (let again = true; again; ) {
       again = false;
-      for (const [x, y] of links) {
-        const a = x.rail !== null || ok[x.row];
-        const b = y.rail !== null || ok[y.row];
-        if (a === b) continue;
-        if (x.rail === null) ok[x.row] = true;
-        if (y.rail === null) ok[y.row] = true;
-        again = true;
+      if (links) {
+        for (let li = 0; li < links.length; li++) {
+          const x = links[li][0];
+          const y = links[li][1];
+          const a = x.rail !== null || ok[x.row] !== 0;
+          const b = y.rail !== null || ok[y.row] !== 0;
+          if (a === b) continue;
+          if (x.rail === null) ok[x.row] = 1;
+          if (y.rail === null) ok[y.row] = 1;
+          again = true;
+        }
       }
-      for (const e of group.elements) {
-        if (e instanceof Diode ? !e.on : e instanceof Resistor && e.g === 0) continue;
-        const a = e.a!.rail !== null || ok[e.a!.row];
-        const b = e.b!.rail !== null || ok[e.b!.row];
+      for (let ei = 0; ei < elems.length; ei++) {
+        const e = elems[ei];
+        if (e.kind === ElemKind.Diode ? !(e as Diode).on : e.kind === ElemKind.Resistor && (e as Resistor).g === 0) continue;
+        const a = e.a!.rail !== null || ok[e.a!.row] !== 0;
+        const b = e.b!.rail !== null || ok[e.b!.row] !== 0;
         if (a === b) continue;
-        if (e.a!.rail === null) ok[e.a!.row] = true;
-        if (e.b!.rail === null) ok[e.b!.row] = true;
+        if (e.a!.rail === null) ok[e.a!.row] = 1;
+        if (e.b!.rail === null) ok[e.b!.row] = 1;
         again = true;
       }
     }

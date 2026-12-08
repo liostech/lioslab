@@ -23,6 +23,7 @@ const MAX_LOG = 200;
 /** What the bench needs of an engine. */
 export type BenchEngine = Pick<Engine, "vcc" | "cycles" | "clockHz" | "timeUs" | "host" | "mailWake" | "mailExt" | "mailWatch" | "mailUart" | "peek32" | "pinDrive"> & {
   readonly chip: Pick<Engine["chip"], "bus" | "inputs" | "family">;
+  setCameraFrame?(data: Uint8Array | null, fmt?: number): void;
 };
 
 export interface BenchUpdate {
@@ -73,7 +74,9 @@ class Schedule {
     while (i > 0) {
       const p = (i - 1) >> 1;
       if (!before(h[i], h[p])) break;
-      [h[i], h[p]] = [h[p], h[i]];
+      const tmp = h[i];
+      h[i] = h[p];
+      h[p] = tmp;
       i = p;
     }
     return job;
@@ -90,7 +93,9 @@ class Schedule {
         if (c >= h.length) break;
         if (c + 1 < h.length && before(h[c + 1], h[c])) c++;
         if (!before(h[c], h[i])) break;
-        [h[i], h[c]] = [h[c], h[i]];
+        const tmp = h[i];
+        h[i] = h[c];
+        h[c] = tmp;
         i = c;
       }
     }
@@ -176,7 +181,8 @@ class Pad implements NetListener {
   func = 0;
   drive: number = Drive.None;
   private readonly bench: Bench;
-  private sent = "";
+  private sentLevel = -1;
+  private sentMv = 0;
 
   constructor(bench: Bench, pad: number, net: Net) {
     this.bench = bench;
@@ -189,8 +195,12 @@ class Pad implements NetListener {
   apply(state: number): void {
     const drive = state & 0xff;
     const duty = (state >>> 16) & 0xff;
+    const func = (state >>> 8) & 0xff;
     this.drive = drive;
-    this.func = (state >>> 8) & 0xff;
+    if (func !== this.func) {
+      this.func = func;
+      this.bench.invalidateBusCache();
+    }
     const c = this.bench.circuit;
     this.source.duty = duty && drive <= Drive.High ? duty / 255 : null;
     if (duty && drive <= Drive.High) c.set(this.source, (c.vcc * duty) / 255, STRONG_G);
@@ -209,14 +219,18 @@ class Pad implements NetListener {
     let mv = 0;
     if (this.drive <= Drive.High) {
       // The engine reads a driven pad as its own level; only a lost fight matters.
-      if (this.source.mv === 0 && net.mv > vcc / 2) [level, mv] = [Ext.High, net.mv];
-      else if (this.source.mv === vcc && net.mv < vcc / 2) level = Ext.Low;
+      if (this.source.mv === 0 && net.mv > vcc / 2) {
+        level = Ext.High;
+        mv = net.mv;
+      } else if (this.source.mv === vcc && net.mv < vcc / 2) level = Ext.Low;
     } else if (!net.floating && (net.group || net.rail !== null || net.sources.some((s) => s !== this.source && s.g > 0))) {
-      [level, mv] = [Ext.Analog, net.mv];
+      level = Ext.Analog;
+      mv = net.mv;
     }
-    const key = `${level},${Math.round(mv)}`;
-    if (key === this.sent) return;
-    this.sent = key;
+    const rmv = Math.round(mv);
+    if (level === this.sentLevel && rmv === this.sentMv) return;
+    this.sentLevel = level;
+    this.sentMv = rmv;
     this.bench.engine.mailExt(this.pad, level, mv);
   }
 
@@ -468,6 +482,11 @@ export class Bench {
   private readonly i2sCfg = new Map<string, I2sBusCfg>();
   private i2cSelected = new Map<number, BusI2c[]>();
   private inputs: [number, BusRole][] = [];
+  private busGen = 0;
+  private cacheBusGen = -1;
+  private cacheSwitchGen = -1;
+  private roleCache = new Map<string, Set<Net>>();
+  private reachCache = new Map<Net, Set<Net>>();
   private update: BenchUpdate = emptyUpdate();
   private lastVolts = new Map<string, number | null>();
   private cycle = 0;
@@ -534,9 +553,9 @@ export class Bench {
     this.depth++;
     try {
       // Timers that fell due first, so parts see events in order.
-      if (this.depth === 1) this.runDue();
+      if (this.depth === 1 && this.schedule.next <= this.cycle) this.runDue();
       const r = fn();
-      this.circuit.settle(this.cycle);
+      if (this.circuit.dirty) this.circuit.settle(this.cycle);
       return r;
     } finally {
       this.depth--;
@@ -1034,6 +1053,7 @@ export class Bench {
       },
       log: (text) => this.log(part.id, String(text)),
       warn: (text) => this.warn(part, text),
+      setCameraFrame: (data, fmt = 0) => this.engine.setCameraFrame?.(data, fmt),
       onDispose: (fn) => void this.disposers.push(fn),
     };
     return api;
@@ -1275,11 +1295,38 @@ export class Bench {
 
   // ---- buses ----
 
+  /** Called when a pad's peripheral mux changes so cached bus-role net sets refresh. */
+  invalidateBusCache(): void {
+    this.busGen++;
+  }
+
+  private ensureBusCache(): void {
+    if (this.cacheBusGen !== this.busGen || this.cacheSwitchGen !== this.circuit.switchGen) {
+      this.roleCache.clear();
+      this.reachCache.clear();
+      this.cacheBusGen = this.busGen;
+      this.cacheSwitchGen = this.circuit.switchGen;
+    }
+  }
+
+  /** All nets electrically joined to a single net through closed switches (cached per topology gen). */
+  private reachedOne(seed: Net): Set<Net> {
+    this.ensureBusCache();
+    let hit = this.reachCache.get(seed);
+    if (hit) return hit;
+    hit = this.reached([seed]);
+    this.reachCache.set(seed, hit);
+    return hit;
+  }
+
   /** All nets electrically joined to any seed net through closed switches (e.g. breadboard strips, relays). */
   private reached(seeds: Iterable<Net>): Set<Net> {
     const seen = new Set<Net>(seeds);
     for (const n of seen) {
-      for (const e of n.group?.elements ?? []) {
+      const elems = n.group?.elements;
+      if (!elems) continue;
+      for (let i = 0; i < elems.length; i++) {
+        const e = elems[i];
         if (!(e instanceof Switch) || !e.closed) continue;
         if (e.a === n && e.b) seen.add(e.b);
         else if (e.b === n && e.a) seen.add(e.a);
@@ -1289,17 +1336,23 @@ export class Bench {
   }
 
   private roles(kind: BusRole["kind"], bus: number, role: BusRole["role"]): Set<Net> {
+    this.ensureBusCache();
+    const key = `${kind}:${bus}:${role}`;
+    let hit = this.roleCache.get(key);
+    if (hit) return hit;
     const out: Net[] = [];
     for (const p of this.pads.values()) {
       const r = this.engine.chip.bus(p.pad, p.func);
       if (r && r.kind === kind && r.bus === bus && r.role === role) out.push(p.net);
     }
-    return this.reached(out);
+    hit = this.reached(out);
+    this.roleCache.set(key, hit);
+    return hit;
   }
 
   /** Whether firmware toggles this net itself rather than through a peripheral. */
   bitBanged(net: Net): boolean {
-    const nets = this.reached([net]);
+    const nets = this.reachedOne(net);
     for (const p of this.pads.values()) {
       if (!nets.has(p.net)) continue;
       const r = this.engine.chip.bus(p.pad, p.func);
@@ -1312,21 +1365,37 @@ export class Bench {
 
   private onI2c(bus: number, op: number, data: number): number {
     if (op === I2c.Start) {
-      for (const d of this.i2cSelected.get(bus) ?? []) d.stop();
+      const prev = this.i2cSelected.get(bus);
+      if (prev) for (let i = 0; i < prev.length; i++) prev[i].stop();
       const sda = this.roles("i2c", bus, "sda");
       const scl = this.roles("i2c", bus, "scl");
-      const hit = this.i2c.filter((d) => sda.has(d.sda.net) && scl.has(d.scl.net) && d.start(data & 0xff));
+      const byte = data & 0xff;
+      const hit: BusI2c[] = [];
+      for (let i = 0; i < this.i2c.length; i++) {
+        const d = this.i2c[i];
+        if (sda.has(d.sda.net) && scl.has(d.scl.net) && d.start(byte)) hit.push(d);
+      }
       this.i2cSelected.set(bus, hit);
       return hit.length ? 1 : 0;
     }
-    const sel = this.i2cSelected.get(bus) ?? [];
+    const sel = this.i2cSelected.get(bus);
+    if (!sel || !sel.length) return op === I2c.Read ? 0xff : 0;
     switch (op) {
-      case I2c.Write:
-        return sel.map((d) => d.write(data & 0xff)).some(Boolean) ? 1 : 0;
-      case I2c.Read:
-        return sel.reduce((v, d) => v & d.read(), 0xff);
+      case I2c.Write: {
+        const byte = data & 0xff;
+        let ack = false;
+        for (let i = 0; i < sel.length; i++) {
+          if (sel[i].write(byte)) ack = true;
+        }
+        return ack ? 1 : 0;
+      }
+      case I2c.Read: {
+        let v = 0xff;
+        for (let i = 0; i < sel.length; i++) v &= sel[i].read();
+        return v;
+      }
       default:
-        for (const d of sel) d.stop();
+        for (let i = 0; i < sel.length; i++) sel[i].stop();
         this.i2cSelected.delete(bus);
         return 0;
     }
@@ -1341,24 +1410,53 @@ export class Bench {
     if (peer !== undefined) return peer & all;
     const clk = this.roles("spi", bus, "clk");
     const out = this.roles("spi", bus, "mosi");
-    const devs = this.spi.filter(
-      (d) => clk.has(d.clk.net) && (!d.mosi || out.has(d.mosi.net)) && d.selected() && d.powered(),
-    );
+
+    // Fast path for the common single-device 8-bit SPI transfer (e.g. TFT / SD / flash)
+    if (this.spi.length === 1 && bits === 8) {
+      const d = this.spi[0];
+      if (clk.has(d.clk.net) && (!d.mosi || out.has(d.mosi.net)) && d.selected() && d.powered()) {
+        if (d.miso) this.pollInputs();
+        const v = d.byte(mosi & 0xff);
+        return d.miso && this.reachesMiso(d.miso.net, bus) ? v & 0xff : 0xff;
+      }
+    }
+
+    const devs: BusSpi[] = [];
+    let anyMiso = false;
+    for (let i = 0; i < this.spi.length; i++) {
+      const d = this.spi[i];
+      if (clk.has(d.clk.net) && (!d.mosi || out.has(d.mosi.net)) && d.selected() && d.powered()) {
+        devs.push(d);
+        if (d.miso) anyMiso = true;
+      }
+    }
     if (!devs.length) {
       // A wire from output to input.
       if (!out.size) return all;
       this.pollInputs();
-      return [...out].some((n) => this.reachesMiso(n, bus)) ? mosi : all;
+      for (const n of out) if (this.reachesMiso(n, bus)) return mosi;
+      return all;
     }
     // Firmware may have set the routing up a moment ago.
-    if (devs.some((d) => d.miso)) this.pollInputs();
+    if (anyMiso) this.pollInputs();
     // Devices fed by another one's output see what it shifts out.
-    const chain = this.spi.filter((d) => !devs.includes(d) && clk.has(d.clk.net) && d.selected() && d.powered());
+    let chain: BusSpi[] | null = null;
+    if (devs.length < this.spi.length) {
+      for (let i = 0; i < this.spi.length; i++) {
+        const d = this.spi[i];
+        if (!devs.includes(d) && clk.has(d.clk.net) && d.selected() && d.powered()) {
+          (chain ??= []).push(d);
+        }
+      }
+    }
     const feed = (d: BusSpi, byte: number): number => {
       const v = d.byte(byte);
-      if (d.next) {
-        const nextNets = this.reached([d.next.net]);
-        for (const e of chain) if (e.mosi && nextNets.has(e.mosi.net)) feed(e, v);
+      if (d.next && chain) {
+        const nextNets = this.reachedOne(d.next.net);
+        for (let i = 0; i < chain.length; i++) {
+          const e = chain[i];
+          if (e.mosi && nextNets.has(e.mosi.net)) feed(e, v);
+        }
       }
       return v;
     };
@@ -1368,8 +1466,9 @@ export class Bench {
     for (let i = n - 1; i >= 0; i--) {
       const b = Math.floor(mosi / 2 ** (i * 8)) & 0xff;
       let r = 0xff;
-      for (const d of devs) {
-        const v = feed(d, b);
+      for (let di = 0; di < devs.length; di++) {
+        const d = devs[di];
+        const v = chain ? feed(d, b) : d.byte(b);
         if (d.miso && this.reachesMiso(d.miso.net, bus)) r &= v;
       }
       result = result * 256 + r;
@@ -1378,8 +1477,9 @@ export class Bench {
   }
 
   private reachesMiso(net: Net, bus: number): boolean {
-    const nets = this.reached([net]);
-    for (const [pad, r] of this.inputs) {
+    const nets = this.reachedOne(net);
+    for (let i = 0; i < this.inputs.length; i++) {
+      const [pad, r] = this.inputs[i];
       if (r.kind === "spi" && r.bus === bus && r.role === "miso") {
         const padNet = this.pads.get(pad)?.net;
         return Boolean(padNet && nets.has(padNet));
@@ -1393,7 +1493,10 @@ export class Bench {
   private onUart(uart: number, byte: number): void {
     if (!this.uarts.length) return;
     const tx = this.roles("uart", uart, "tx");
-    for (const u of this.uarts) if (u.rx && tx.has(u.rx.net)) this.guard(u.onByte, byte);
+    for (let i = 0; i < this.uarts.length; i++) {
+      const u = this.uarts[i];
+      if (u.rx && tx.has(u.rx.net)) this.guard(u.onByte, byte);
+    }
   }
 
   private onAudio(op: number, bus: number, buf: Uint8Array): number {
@@ -1417,9 +1520,9 @@ export class Bench {
     const wsNet = this.pads.get(cfg.ws)?.net;
     const sdNet = this.pads.get(cfg.sd)?.net;
     if (!sckNet || !wsNet || !sdNet) return 0;
-    const sckNets = this.reached([sckNet]);
-    const wsNets = this.reached([wsNet]);
-    const sdNets = this.reached([sdNet]);
+    const sckNets = this.reachedOne(sckNet);
+    const wsNets = this.reachedOne(wsNet);
+    const sdNets = this.reachedOne(sdNet);
     const fmt: I2sFormat = { rate: cfg.rate, bits: cfg.bits, channels: cfg.channels };
     if (op === 0) {
       for (const p of this.i2sPorts) {

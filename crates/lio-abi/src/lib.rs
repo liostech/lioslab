@@ -150,6 +150,44 @@ pub extern "C" fn lio_set_flash_size(bytes: u32) -> u32 {
     }
 }
 
+/// Shared staging buffer for live host camera frames (real webcam / uploaded photo).
+#[no_mangle]
+pub extern "C" fn lio_cam_buf() -> *mut u8 {
+    #[cfg(feature = "esp")]
+    unsafe {
+        return chip::cam_buf();
+    }
+    #[cfg(not(feature = "esp"))]
+    {
+        core::ptr::null_mut()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn lio_cam_cap() -> u32 {
+    #[cfg(feature = "esp")]
+    {
+        return chip::CAM_FRAME_CAP as u32;
+    }
+    #[cfg(not(feature = "esp"))]
+    {
+        0
+    }
+}
+
+/// Commit `len` bytes written into `lio_cam_buf()` (`len == 0` reverts to built-in test pattern).
+#[no_mangle]
+pub extern "C" fn lio_cam_commit(len: u32, fmt: u32) {
+    #[cfg(feature = "esp")]
+    unsafe {
+        chip::cam_commit(len, fmt, machine());
+    }
+    #[cfg(not(feature = "esp"))]
+    {
+        let _ = (len, fmt);
+    }
+}
+
 /// Reset and boot whatever is in flash.
 #[no_mangle]
 pub extern "C" fn lio_reset() {

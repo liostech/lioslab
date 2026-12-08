@@ -14,11 +14,13 @@ use soc_esp::{
 const ROM_SIZE: usize = 0x70000;
 const RAM_SIZE: usize = NextChip::P4.ram_size();
 const PSRAM_SIZE: usize = 8 << 20;
+pub const CAM_FRAME_CAP: usize = 65536;
 
 static mut FLASH: [u8; MAX_FLASH_SIZE] = [0; MAX_FLASH_SIZE];
 static mut FLASH_LEN: usize = FLASH_SIZE;
 static mut RAM: [u8; RAM_SIZE] = [0; RAM_SIZE];
 static mut PSRAM: [u8; PSRAM_SIZE] = [0; PSRAM_SIZE];
+static mut CAM_FRAME: [u8; CAM_FRAME_CAP] = [0; CAM_FRAME_CAP];
 static mut ROM: [u8; ROM_SIZE] = [0; ROM_SIZE];
 static mut RTC: [u8; 16384] = [0; 16384];
 static mut REGS: [u32; REG_WORDS] = [0; REG_WORDS];
@@ -90,6 +92,17 @@ pub unsafe fn set_flash_size(bytes: u32, soc: &mut Soc) -> u32 {
         }
     }
     FLASH_LEN as u32
+}
+
+pub unsafe fn cam_buf() -> *mut u8 {
+    addr_of_mut!(CAM_FRAME) as *mut u8
+}
+
+pub unsafe fn cam_commit(len: u32, fmt: u32, soc: &mut Soc) {
+    let slice: &'static [u8] = &*addr_of_mut!(CAM_FRAME);
+    if let Soc::Xtensa(m) = soc {
+        m.set_cam_frame(slice, len as usize, fmt);
+    }
 }
 
 // Raw flash and ROM images have no single guest address (the cache maps pages

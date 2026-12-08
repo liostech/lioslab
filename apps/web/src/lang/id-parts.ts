@@ -52,6 +52,14 @@ export const PARTS: Record<string, string> = {
   "Galactic Unicorn 53×11 RGB Matrix": "Matriks RGB 53×11 Galactic Unicorn",
   "micro:bit 5×5 LED Matrix": "Matriks LED 5×5 micro:bit",
   "OV2640 Camera Module (2MP)": "Modul Kamera OV2640 (2MP)",
+  "2MP OV2640 DVP camera breakout with SCCB (I2C 0x30) and 8-bit parallel output. Supports built-in test pattern, live browser webcam, or uploaded photos on ESP32-S3.": "Modul kamera DVP OV2640 2MP dengan SCCB (I2C 0x30) dan keluaran paralel 8-bit. Mendukung pola uji bawaan, webcam browser live, atau foto unggahan di ESP32-S3.",
+  "SCCB (I²C) clock.": "Clock SCCB (I²C).",
+  "SCCB (I²C) data (0x30).": "Data SCCB (I²C) (0x30).",
+  "Vertical frame sync pulse.": "Pulsa sinkronisasi frame vertikal.",
+  "Horizontal line valid pulse.": "Pulsa validasi baris horizontal.",
+  "Pixel output clock.": "Clock keluaran piksel.",
+  "External camera clock input (# MHz).": "Masukan clock kamera eksternal (# MHz).",
+  "Parallel DVP data bit #.": "Bit data paralel DVP #.",
 
   // What they are
   "Connects Z to one of Y0..Y7, chosen by A, B and C while E is low.": "Menyambungkan Z ke salah satu dari Y0..Y7, dipilih lewat A, B dan C selama E low.",

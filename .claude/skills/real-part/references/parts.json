@@ -101,5 +101,6 @@
 "vl53l0x":{"product":"VL53L0X Time-of-Flight laser ranging breakout (GY-VL53L0X)","mm":[13.3,10.5],"order":"VIN GND SCL SDA XSHUT","status":"listing","source":"https://www.st.com/resource/en/datasheet/vl53l0x.pdf (GY-VL53L0X / Pololu breakout)"},
 "lora-sx1278":{"product":"SX1278 / RFM95 LoRa transceiver breakout (Ra-02)","mm":[17,16],"order":"VCC GND MISO MOSI SCK NSS RST DIO0","status":"listing","source":"https://www.semtech.com/products/wireless-rf/lora-connect/sx1278 (Ra-02 / RFM95 breakout)"},
 "nrf24l01":{"product":"nRF24L01+ 2.4 GHz transceiver module","mm":[15.5,24.9],"order":"GND VCC CE CSN SCK MOSI MISO IRQ","status":"listing","source":"https://www.nordicsemi.com/Products/nRF24-series (standard 8-pin nRF24L01+ breakout)"},
-"mcp2515":{"product":"MCP2515 + TJA1050 CAN bus module","mm":[24.4,26.9],"order":"VCC GND CS SO SI SCK INT CANH CANL","status":"listing","source":"https://ww1.microchip.com/downloads/en/DeviceDoc/MCP2515-Stand-Alone-CAN-Controller-with-SPI-20001801J.pdf"}
+"mcp2515":{"product":"MCP2515 + TJA1050 CAN bus module","mm":[24.4,26.9],"order":"VCC GND CS SO SI SCK INT CANH CANL","status":"listing","source":"https://ww1.microchip.com/downloads/en/DeviceDoc/MCP2515-Stand-Alone-CAN-Controller-with-SPI-20001801J.pdf"},
+"ov2640-module":{"product":"OV2640 DVP 2MP camera module breakout","mm":[27,20.5],"order":"3V3 GND SIOC SIOD VSYNC HREF PCLK XCLK D7 D6 D5 D4 D3 D2 D1 D0","status":"listing","source":"https://www.uctronics.com/download/cam_module/OV2640DS.pdf (standard 16-pin DVP breakout)"}
 }

@@ -142,12 +142,20 @@ export async function computeShareId(canonicalJson: string): Promise<string> {
   return n.toString(36).padStart(10, "0").slice(0, 10);
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
       ...extraHeaders,
     },
   });
@@ -225,23 +233,29 @@ export async function handleShareRequest(
 
   if (pathname === "/api/shares" && req.method === "GET") {
     const key = req.headers.get("x-share-admin-key") ?? url.searchParams.get("key") ?? "";
-    const authorized = opts.allowList === true || (!!opts.adminKey && key === opts.adminKey);
+    const authorized = opts.allowList === true || (!!opts.adminKey && constantTimeEqual(key, opts.adminKey));
     if (!authorized) return jsonResponse({ error: "Admin access required." }, 403);
     if (!bucket || !bucket.list) return jsonResponse({ totalShares: 0, totalViews: 0, items: [] } satisfies ShareListResponse);
     const sort = url.searchParams.get("sort") === "recent" ? "recent" : "views";
     const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit")) || 50));
     const listed = await bucket.list({ prefix: STATS_PREFIX, limit: 200 });
-    const rows = await Promise.all(
-      listed.objects.map(async (obj) => {
-        try {
-          const r = await bucket.get(obj.key);
-          if (!r) return null;
-          return JSON.parse(await r.text()) as ShareStats;
-        } catch {
-          return null;
-        }
-      }),
-    );
+    // Fetch stats in bounded concurrent chunks of 20 to avoid bursting 200 simultaneous R2 requests
+    const rows: (ShareStats | null)[] = [];
+    for (let i = 0; i < listed.objects.length; i += 20) {
+      const chunk = listed.objects.slice(i, i + 20);
+      const batch = await Promise.all(
+        chunk.map(async (obj) => {
+          try {
+            const r = await bucket.get(obj.key);
+            if (!r) return null;
+            return JSON.parse(await r.text()) as ShareStats;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      rows.push(...batch);
+    }
     const valid = rows.filter((x): x is ShareStats => !!x && typeof x.id === "string");
     valid.sort((a, b) => (sort === "recent" ? b.createdAt - a.createdAt : (b.views - a.views) || (b.createdAt - a.createdAt)));
     const totalViews = valid.reduce((sum, x) => sum + (Number(x.views) || 0), 0);
@@ -254,8 +268,12 @@ export async function handleShareRequest(
     if (rateLimited(req, Date.now())) {
       return jsonResponse({ error: "Too many shares created. Please wait a minute." }, 429);
     }
+    const cl = Number(req.headers.get("content-length"));
+    if (Number.isFinite(cl) && cl > MAX_SHARE_BYTES) {
+      return jsonResponse({ error: `Project exceeds ${Math.round(MAX_SHARE_BYTES / 1024)} KB share limit.` }, 413);
+    }
     const bodyText = await req.text();
-    if (bodyText.length > MAX_SHARE_BYTES) {
+    if (new TextEncoder().encode(bodyText).byteLength > MAX_SHARE_BYTES) {
       return jsonResponse({ error: `Project exceeds ${Math.round(MAX_SHARE_BYTES / 1024)} KB share limit.` }, 413);
     }
     let parsed: { title?: unknown; description?: unknown; payload?: unknown };
@@ -297,11 +315,14 @@ export async function handleShareRequest(
   if (m && (req.method === "GET" || req.method === "HEAD")) {
     if (!bucket) return jsonResponse({ error: "Share storage is not configured." }, 503);
     const id = m[1];
-    const recRaw = await bucket.get(`${SHARE_PREFIX}${id}.json`);
+    const statsKey = `${STATS_PREFIX}${id}.json`;
+    // Fetch share record and stats in parallel to cut R2 round-trip latency in half
+    const [recRaw, statsRaw] = await Promise.all([
+      bucket.get(`${SHARE_PREFIX}${id}.json`),
+      bucket.get(statsKey),
+    ]);
     if (!recRaw) return jsonResponse({ error: "Shared project not found." }, 404);
     const record = JSON.parse(await recRaw.text()) as ShareRecord;
-    const statsKey = `${STATS_PREFIX}${id}.json`;
-    const statsRaw = await bucket.get(statsKey);
     const stats: ShareStats = statsRaw
       ? (JSON.parse(await statsRaw.text()) as ShareStats)
       : { id: record.id, title: record.title, description: record.description, ...record.summary, views: 0, createdAt: record.createdAt, lastViewedAt: null };

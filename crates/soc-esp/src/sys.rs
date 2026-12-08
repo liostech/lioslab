@@ -1,6 +1,7 @@
 //! Memories, peripheral dispatch and interrupt sources: everything around the
 //! CPU cores.
 
+use crate::cam::{Cam, CAM_GDMA_PERI, CAM_INTR_SRC, DMA_CHUNK_CYCLES};
 use crate::flash::Flash;
 use crate::gpio::{Gpio, Signal};
 use crate::i2c::I2c;
@@ -83,6 +84,7 @@ pub struct Sys {
     systimer: Systimer,
     i2c: [I2c; 2],
     i2s: [I2s; 2],
+    cam: Cam,
     spi: [Spi; 2],
     flash_ctl: Flash,
     ledc: Ledc,
@@ -150,6 +152,7 @@ impl Sys {
             systimer: Systimer::new(),
             i2c: [const { I2c::new() }; 2],
             i2s: [const { I2s::new() }; 2],
+            cam: Cam::new(),
             spi: [const { Spi::new() }; 2],
             flash_ctl: Flash::new(),
             ledc: Ledc::new(),
@@ -213,6 +216,7 @@ impl Sys {
         self.systimer = Systimer::new();
         self.i2c = [const { I2c::new() }; 2];
         self.i2s = [const { I2s::new() }; 2];
+        self.cam.reset_keep_frame();
         self.spi = [const { Spi::new() }; 2];
         self.flash_ctl = Flash::new();
         self.ledc = Ledc::new();
@@ -393,6 +397,7 @@ impl Sys {
         self.ledc.service(now, chip);
         self.rmt.service(now, chip);
         self.i2s_service();
+        self.cam_service();
         self.mac_service();
         self.refresh_pads();
         let mut next = u64::MAX;
@@ -406,7 +411,12 @@ impl Sys {
         for i in 0..2 {
             next = next.min(self.i2c[i].next_event()).min(self.spi[i].next_event()).min(self.i2s[i].next_event());
         }
-        self.next_event = next.min(self.ledc.next_event()).min(self.rmt.next_event()).min(self.mac.next_event()).min(self.sleep_until);
+        self.next_event = next
+            .min(self.cam.next_event())
+            .min(self.ledc.next_event())
+            .min(self.rmt.next_event())
+            .min(self.mac.next_event())
+            .min(self.sleep_until);
         self.refresh_sources();
     }
 
@@ -572,6 +582,7 @@ impl Sys {
             put(s.i2s0 + i, self.i2s[i].irq());
         }
         if chip == Chip::S3 {
+            put(CAM_INTR_SRC, self.cam.irq());
             for ch in 0..5 {
                 let b = 0xC0 * ch;
                 put(s.dma_in + ch, self.regs[(0x3F008 + b) / 4] & self.regs[(0x3F010 + b) / 4] != 0);
@@ -696,6 +707,7 @@ impl Sys {
             (0x3A, Chip::C3 | Chip::S3) | (0xC1, Chip::Esp32) => self.aes_read(w, off),
             (0x3C, Chip::C3 | Chip::S3) | (0xC2, Chip::Esp32) => self.rsa_read(w, off),
             (0x3F, Chip::C3 | Chip::S3) => self.gdma_read(off),
+            (0x41, Chip::S3) => self.cam.read(off),
             // eFuse controller: commands finish at once.
             // (the ESP32 ROM wants to see one being busy first).
             (0x1A, Chip::Esp32) if off == 0x104 => {
@@ -836,6 +848,7 @@ impl Sys {
             (0x3A, Chip::C3 | Chip::S3) | (0xC1, Chip::Esp32) => self.aes_write(w, off, val),
             (0x3C, Chip::C3 | Chip::S3) | (0xC2, Chip::Esp32) => self.rsa_write(w, off, val),
             (0x3F, Chip::C3 | Chip::S3) => self.gdma_write(off, val),
+            (0x41, Chip::S3) => self.cam.write(off, val, now),
             (0xC5, Chip::C3 | Chip::S3) => {
                 self.mmu[(off / 4) & 511] = val;
                 self.ipage = [u32::MAX; 2];
@@ -1453,7 +1466,8 @@ impl Sys {
             let r = self.gdma_regs(ch);
             // LINK: "park" bit, idle unless an active I2S DMA stream is running on this channel.
             if off == r[0] {
-                let busy = self.gdma_i2s_bus(ch, false).is_some_and(|b| self.i2s[b].rx_on);
+                let busy = self.gdma_i2s_bus(ch, false).is_some_and(|b| self.i2s[b].rx_on)
+                    || (self.gdma_cam_rx(ch) && self.cam.capturing && self.cam.dma_active);
                 return reg(off) | if busy { 0 } else { 1 << 24 };
             }
             if off == r[2] {
@@ -1480,10 +1494,12 @@ impl Sys {
             }
         }
         self.regs[(0x3F000 + off) / 4] = val;
-        // Hook GDMA IN_LINK / OUT_LINK start/stop for I2S channels on S3/C3.
+        // Hook GDMA IN_LINK / OUT_LINK start/stop for I2S & LCD_CAM channels on S3/C3.
         for ch in 0..self.gdma_channels() {
             let r = self.gdma_regs(ch);
             if off == r[0] {
+                // IN_LINK trigger bits (21=STOP, 22=START, 23=RESTART) self-clear on hardware.
+                self.regs[(0x3F000 + off) / 4] = val & !(7 << 21);
                 if let Some(bus) = self.gdma_i2s_bus(ch, false) {
                     if val & (1 << 21) != 0 {
                         self.i2s[bus].rx_on = false;
@@ -1501,8 +1517,28 @@ impl Sys {
                             self.i2s[bus].rx_next_at = self.now;
                         }
                     }
+                } else if self.gdma_cam_rx(ch) {
+                    if val & (1 << 21) != 0 {
+                        self.cam.dma_active = false;
+                        self.cam.dma_desc = 0;
+                        self.cam.dma_next_at = u64::MAX;
+                    } else if val & (1 << 22) != 0 {
+                        self.cam.dma_desc = 0x3FC0_0000 | (val & 0xF_FFFF);
+                        self.cam.dma_active = true;
+                        self.cam.frame_offset = 0;
+                        if self.cam.capturing {
+                            self.cam.dma_next_at = self.now.saturating_add(DMA_CHUNK_CYCLES);
+                        }
+                    } else if val & (1 << 23) != 0 && self.cam.dma_desc != 0 {
+                        self.cam.dma_active = true;
+                        if self.cam.capturing {
+                            self.cam.dma_next_at = self.now.saturating_add(DMA_CHUNK_CYCLES);
+                        }
+                    }
                 }
             } else if off == r[2] {
+                // OUT_LINK trigger bits (20=STOP, 21=START, 22=RESTART) self-clear on hardware.
+                self.regs[(0x3F000 + off) / 4] = val & !(7 << 20);
                 if let Some(bus) = self.gdma_i2s_bus(ch, true) {
                     // OUT_LINK: bit 20 = STOP, bit 21 = START, bit 22 = RESTART (S3/C3 TRM).
                     if val & (1 << 20) != 0 {
@@ -1523,6 +1559,78 @@ impl Sys {
                     }
                 }
             }
+        }
+    }
+
+    pub fn set_cam_frame(&mut self, data: &'static [u8], len: usize, fmt: u32) {
+        self.cam.set_frame(data, len, fmt);
+    }
+
+    fn gdma_cam_rx(&self, ch: usize) -> bool {
+        if self.chip != Chip::S3 {
+            return false;
+        }
+        let r = self.gdma_regs(ch);
+        (self.regs[(0x3F000 + r[1]) / 4] & 0x3F) == CAM_GDMA_PERI
+    }
+
+    fn cam_service(&mut self) {
+        if self.chip != Chip::S3 {
+            return;
+        }
+        let now = self.now;
+        let mut tmp = [0u8; MAX_DMA_BUF];
+        let mut guard = 0;
+        while self.cam.capturing && self.cam.dma_active && now >= self.cam.dma_next_at && guard < 4 {
+            guard += 1;
+            let target = self.cam.rec_data_bytelen().clamp(64, 65536);
+            let mut written = 0usize;
+            let mut last_desc = 0u32;
+            let mut steps = 0;
+            while written < target && self.cam.dma_desc != 0 && steps < 32 {
+                steps += 1;
+                let desc = self.cam.dma_desc;
+                let ctl = self.ram_read32(desc);
+                let buf_addr = self.ram_read32(desc + 4);
+                let next_desc = self.ram_read32(desc + 8);
+                let size = (ctl & 0xFFF) as usize;
+                let n = size.min(target - written).min(MAX_DMA_BUF);
+                if n == 0 || buf_addr == 0 {
+                    self.cam.dma_active = false;
+                    self.cam.dma_next_at = u64::MAX;
+                    break;
+                }
+                self.cam.fill_bytes(self.cam.frame_offset, &mut tmp[..n]);
+                self.dma_write_bytes(buf_addr, &tmp[..n]);
+                written += n;
+                self.cam.frame_offset += n;
+                let is_eof = written >= target || next_desc == 0;
+                let new_ctl = (ctl & 0xFFF) | ((n as u32) << 12) | if is_eof { 1 << 30 } else { 0 };
+                self.ram_write32(desc, new_ctl);
+                last_desc = desc;
+                self.cam.dma_desc = next_desc;
+                if is_eof {
+                    break;
+                }
+            }
+            if last_desc != 0 {
+                if let Some(ch) = self.gdma_find(CAM_GDMA_PERI, false) {
+                    let in_link = self.gdma_regs(ch)[0];
+                    self.regs[(0x3F000 + in_link + 8) / 4] = last_desc;
+                    self.gdma_int(ch, false, 1 | 2);
+                }
+            }
+            if self.cam.dma_desc == 0
+                || (self.cam.is_8bit_mode() && self.cam.frame_offset >= self.cam.jpeg_len())
+            {
+                self.cam.dma_active = false;
+                self.cam.dma_next_at = u64::MAX;
+            } else {
+                self.cam.dma_next_at = now.saturating_add(DMA_CHUNK_CYCLES);
+            }
+        }
+        if now >= self.cam.vsync_next_at {
+            self.cam.on_vsync(now);
         }
     }
 
@@ -1792,6 +1900,37 @@ impl Sys {
         if let Some(i) = self.ram_index(a) {
             if let Some(s) = self.mem.ram.get_mut(i..i + 4) {
                 s.copy_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    /// Write DMA bytes into either internal SRAM or ESP32-S3 MMU-mapped PSRAM.
+    fn dma_write_bytes(&mut self, addr: u32, data: &[u8]) {
+        if let Some(idx) = self.ram_index(addr) {
+            let avail = data.len().min(self.mem.ram.len().saturating_sub(idx));
+            self.mem.ram[idx..idx + avail].copy_from_slice(&data[..avail]);
+            return;
+        }
+        if self.chip == Chip::S3 && (0x3C00_0000..0x3E00_0000).contains(&addr) {
+            let mut pos = 0usize;
+            while pos < data.len() {
+                let a = addr.wrapping_add(pos as u32);
+                if !(0x3C00_0000..0x3E00_0000).contains(&a) {
+                    break;
+                }
+                let e = self.mmu[(a >> 16 & 0x1FF) as usize];
+                if e & 0x4000 != 0 || e & 0x8000 == 0 {
+                    break;
+                }
+                let page_off = (a as usize) & 0xFFFF;
+                let off = ((e as usize & 0x3FFF) << 16) | page_off;
+                let chunk = (data.len() - pos)
+                    .min(0x10000 - page_off)
+                    .min(self.mem.psram.len().saturating_sub(off));
+                if chunk == 0 {
+                    break;
+                }
+                self.mem.psram[off..off + chunk].copy_from_slice(&data[pos..pos + chunk]);
+                pos += chunk;
             }
         }
     }

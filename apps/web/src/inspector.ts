@@ -3,6 +3,7 @@
 import { LEARN } from "./host.ts";
 import { BOARDS, LIBRARY, assignLanNodes, boardsOf, chipOf, csvPoints, expand, feedNote, gpxPoints, takesFeed, propsOf, type ChipDef, type Feed, type PartControl, type PartDef, type PartInstance, type PartPin, type PropValue } from "@lioslab/sdk";
 import { canLink, type CardFolders } from "./card-folder.ts";
+import { canUseWebcam, type CamInput } from "./cam-input.ts";
 import { canUseMic, micControlOf, type MicInput } from "./mic-input.ts";
 import { canUsePcmMic, type PcmMic, type PcmPlayer } from "./pcm-audio.ts";
 import type { BenchView, Selection } from "./bench-view.ts";
@@ -55,8 +56,13 @@ export class Inspector {
   pcmMic: PcmMic | null = null;
   /** Live PCM audio playback bridge for MAX98357A I2S speaker parts. */
   pcmOut: PcmPlayer | null = null;
+  /** Live browser webcam & uploaded photo bridge for OV2640 camera parts / camera boards. */
+  camInput: CamInput | null = null;
   private micMeterFill: HTMLElement | null = null;
   private micMeterText: HTMLElement | null = null;
+  private camPreviewPartId: string | null = null;
+  private camPreviewImg: HTMLImageElement | null = null;
+  private camPreviewText: HTMLElement | null = null;
   private readonly host: HTMLElement;
   private readonly store: Store;
   private readonly view: BenchView;
@@ -94,6 +100,9 @@ export class Inspector {
     this.live = [];
     this.micMeterFill = null;
     this.micMeterText = null;
+    this.camPreviewPartId = null;
+    this.camPreviewImg = null;
+    this.camPreviewText = null;
     const key = this.keyOf(s);
     if (!key || key !== this.activeKey) {
       this.activeKey = key;
@@ -250,10 +259,17 @@ export class Inspector {
       const partId = inst.id === "board" ? f.part.id : `${inst.id}/${f.part.id}`;
       return (LIBRARY[f.part.type]?.controls ?? []).map((c) => this.controlRow(partId, c, String(f.part.props?.label ?? c.label)));
     });
+    const fixedCams = b.fixed
+      .filter((f) => f.part.type === "ov2640-cam" || f.part.type === "ov2640-module")
+      .map((f) => (inst.id === "board" ? f.part.id : `${inst.id}/${f.part.id}`));
+    const camPanel = fixedCams.flatMap((partId) => this.cameraRows(partId));
 
     const pill = h("div", { className: "sel-pill", role: "toolbar", "aria-label": b.name },
       this.pillBtn("cpu", "Board info & pins", () => this.setMode("info"), { active: this.panelMode === "info" }),
       this.pillBtn("gear", "Configure board", () => this.setMode("config"), { active: this.panelMode === "config" }),
+      fixedCams.length ? this.pillBtn("video", "Camera source (webcam / photo)", () => this.setMode("config"), {
+        active: fixedCams.some((id) => this.camInput?.isWebcam(id)),
+      }) : null,
       this.view.readOnly ? null : this.pillBtn("turn", "Rotate", () => this.view.rotateSelection(), { disabled: locked }),
       multi ? this.pillBtn("trash", "Remove board", () => {
         if (this.view.editLocked) return;
@@ -324,6 +340,8 @@ export class Inspector {
         multi ? h("label", { className: "row" }, "Board label", labelInput) : null,
         flashPick ? h("label", { className: "row" }, "Flash size", flashPick) : null,
         lan ? h("p", { className: "mono small muted" }, `${lan.ip} · ${lan.hostname}`) : null,
+        camPanel.length ? h("h3", {}, "Camera") : null,
+        ...camPanel,
         controls.length ? h("h3", {}, "Controls") : null,
         ...controls,
         !this.view.readOnly || multi ? h("div", { className: "buttons" },
@@ -466,6 +484,7 @@ export class Inspector {
       const controls = [...(def.controls ?? []).map((c) => this.controlRow(inst.id, c, c.label)), ...this.innerControls(inst, def)];
       const micPanel = this.micRows(inst, def);
       const i2sPanel = this.i2sAudioRows(inst);
+      const camPanel = inst.type === "ov2640-module" || inst.type === "ov2640-cam" ? this.cameraRows(inst.id) : [];
       const feeds = this.feedRows(inst, def);
       const cards = this.cardRows(inst);
 
@@ -475,6 +494,7 @@ export class Inspector {
         ...feeds,
         ...micPanel,
         ...i2sPanel,
+        ...camPanel,
         ...cards,
         props.length ? h("h3", {}, "Settings") : null, ...props,
         h("div", { className: "buttons" },
@@ -642,6 +662,114 @@ export class Inspector {
       ];
     }
     return [];
+  }
+
+  /** Lightweight update for live webcam preview image without re-rendering Inspector DOM. */
+  updateCamPreview(partId: string, url: string, bytes: number): void {
+    if (this.camPreviewPartId !== partId) return;
+    if (this.camPreviewImg) {
+      this.camPreviewImg.src = url;
+      this.camPreviewImg.hidden = !url;
+    }
+    if (this.camPreviewText) {
+      this.camPreviewText.textContent = t("Live webcam · 320×240 · {0} KB", (bytes / 1024).toFixed(1));
+    }
+  }
+
+  /** Real browser webcam & custom image source controls for OV2640 cameras (standalone & onboard). */
+  private cameraRows(partId: string): HTMLElement[] {
+    if (this.plain || !this.camInput) return [];
+    const c = this.camInput;
+    const mode = c.mode(partId);
+    const live = c.isWebcam(partId);
+    const bytes = c.lastBytes(partId);
+    const previewUrl = c.previewUrl(partId);
+
+    const statusText = live
+      ? (bytes > 0 ? t("Live webcam · 320×240 · {0} KB", (bytes / 1024).toFixed(1)) : t("Starting webcam…"))
+      : mode === "image"
+        ? t("Image: {0} · {1} KB", c.fileName(partId) || "photo", (bytes / 1024).toFixed(1))
+        : t("Test pattern (320×240 Color Bars)");
+
+    const readout = h("span", { className: "small muted mono" }, statusText);
+    const img = h("img", {
+      className: "cam-preview",
+      alt: "OV2640 camera feed preview",
+      src: previewUrl || "",
+      hidden: !previewUrl,
+    }) as HTMLImageElement;
+
+    this.camPreviewPartId = partId;
+    this.camPreviewImg = img;
+    this.camPreviewText = readout;
+
+    const fileInput = h("input", {
+      type: "file",
+      accept: "image/*",
+      hidden: true,
+      onchange: () => {
+        const f = fileInput.files?.[0];
+        fileInput.value = "";
+        if (f) void c.setImageFile(partId, f);
+      },
+    }) as HTMLInputElement;
+
+    const deviceSelect = live && c.devices.length > 1
+      ? h("select", {
+          className: "cam-device",
+          "aria-label": "Camera device",
+          onchange: (e: Event) => {
+            const devId = (e.target as HTMLSelectElement).value;
+            void c.startWebcam(partId, devId);
+          },
+        }, ...c.devices.map((d) => h("option", { value: d.deviceId, selected: d.deviceId === c.deviceId(partId) }, d.label)))
+      : null;
+
+    const mirrorToggle = live
+      ? h("label", { className: "cam-mirror small muted" },
+          h("input", {
+            type: "checkbox",
+            checked: c.isMirror(partId),
+            onchange: (e: Event) => c.setMirror(partId, (e.target as HTMLInputElement).checked),
+          }),
+          "Mirror",
+        )
+      : null;
+
+    return [
+      h("div", { className: `mic-box cam-box${live ? " live" : ""}` },
+        h("div", { className: "mic-row" },
+          h("span", { className: "mic-dot", hidden: !live }),
+          readout,
+        ),
+        img,
+        h("div", { className: "cam-actions" },
+          h("button", {
+            type: "button",
+            className: live ? "danger small" : "primary small",
+            disabled: !canUseWebcam && !live,
+            onclick: () => (live ? c.resetToPattern(partId) : void c.startWebcam(partId)),
+          }, live ? "Stop camera" : "Use real camera"),
+          h("button", {
+            type: "button",
+            className: "small",
+            onclick: () => fileInput.click(),
+          }, "Upload image"),
+          mode === "image"
+            ? h("button", {
+                type: "button",
+                className: "small",
+                onclick: () => c.resetToPattern(partId),
+              }, "Test pattern")
+            : null,
+          fileInput,
+        ),
+        deviceSelect || mirrorToggle
+          ? h("div", { className: "cam-opt-row" }, deviceSelect, mirrorToggle)
+          : null,
+        c.error ? h("p", { className: "warning small" }, tl(c.error)) : null,
+      ),
+    ];
   }
 
   /** A folder of the computer for a microSD card. */

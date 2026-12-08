@@ -9,6 +9,7 @@
 
 mod aes;
 pub mod c3;
+mod cam;
 mod flash;
 mod gpio;
 mod i2c;

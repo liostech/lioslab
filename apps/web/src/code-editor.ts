@@ -11,9 +11,9 @@ import { gotoLine, highlightSelectionMatches, openSearchPanel, search, searchKey
 import { EditorSelection, EditorState, RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { crosshairCursor, Decoration, type DecorationSet, drawSelection, dropCursor, EditorView, gutter, GutterMarker, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, rectangularSelection, type KeyBinding } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
-import { arduino, micropython } from "./complete.ts";
+import { createLspCompletionSource, createLspExtensions, type LspCodeMirrorOptions } from "./lsp/cm-extension.ts";
 
-export type Language = "cpp" | "js" | "svg" | "py" | "txt" | "md" | "json";
+export type Language = "cpp" | "js" | "tsx" | "svg" | "py" | "txt" | "md" | "json";
 
 const manifestLang = StreamLanguage.define({
   languageData: { commentTokens: { line: "#" } },
@@ -166,6 +166,60 @@ const part = (c: CompletionContext): CompletionResult | null => {
   return m ? { from: m.from + 5, options: PART, validFor: /^\w*$/ } : null;
 };
 
+const LIOSLAB_3D_COMPLETIONS: Completion[] = [
+  { label: "Arena", type: "class", detail: "floor size walls gravity camera" },
+  { label: "Group", type: "class", detail: "id pos rot scale" },
+  { label: "Box", type: "class", detail: "id pos size color physics mass pickup" },
+  { label: "RoundedBox", type: "class", detail: "id pos size radius smoothness color metalness physics" },
+  { label: "Cylinder", type: "class", detail: "id pos radius height radiusTop radiusBottom color physics" },
+  { label: "Cone", type: "class", detail: "id pos radius height segments color physics" },
+  { label: "Sphere", type: "class", detail: "id pos radius segments color physics" },
+  { label: "Capsule", type: "class", detail: "id pos radius length color physics" },
+  { label: "Torus", type: "class", detail: "id pos radius tube arc color physics" },
+  { label: "Plane", type: "class", detail: "pos size color" },
+  { label: "Extrude", type: "class", detail: "id pos points depth bevel center color physics" },
+  { label: "Mesh", type: "class", detail: "id pos vertices indices flatShading doubleSide color physics" },
+  { label: "Model", type: "class", detail: "id src format pos rot scale fit center ground color physics" },
+  { label: "Track", type: "class", detail: "preset lineWidth points closed smooth" },
+  { label: "Conveyor", type: "class", detail: "id pos size speed dir bind" },
+  { label: "Light", type: "class", detail: "kind pos color intensity" },
+  { label: "Rover", type: "class", detail: "id pos yaw left right drive" },
+  { label: "ArduinoUno", type: "class", detail: "pos rot scale" },
+  { label: "L298N", type: "class", detail: "pos rot scale" },
+  { label: "BatteryPack", type: "class", detail: "pos rot scale" },
+  { label: "Standoff", type: "class", detail: "pos height" },
+  { label: "JumperWire", type: "class", detail: "from to color arch" },
+  { label: "SG90", type: "class", detail: "bind pos axis min max spring" },
+  { label: "MotorJoint", type: "class", detail: "bind pos axis invert" },
+  { label: "Gripper", type: "class", detail: "id bind pos radius" },
+  { label: "TTWheel", type: "class", detail: "bind pos side radius color" },
+  { label: "HCSR04", type: "class", detail: "bind pos rot beam" },
+  { label: "VL53L0X", type: "class", detail: "bind pos rot beam" },
+  { label: "IRSensor", type: "class", detail: "bind pos rot" },
+  { label: "OLED", type: "class", detail: "bind pos rot size" },
+  { label: "LCD", type: "class", detail: "bind pos rot size cols rows bg fg" },
+  { label: "LED", type: "class", detail: "bind pos color" },
+  { label: "RGBLed", type: "class", detail: "bind pos" },
+  { label: "Camera", type: "class", detail: "id bind pos rot fov width height fps preview" },
+  { label: "Panel", type: "class", detail: "id title pos ('top-right'|'top-left'|'bottom-right'|'bottom-left')" },
+  { label: "Stat", type: "class", detail: "label value accent" },
+  { label: "Button", type: "class", detail: "label variant onClick" },
+  { label: "Select", type: "class", detail: "label value options onChange" },
+  { label: "Slider", type: "class", detail: "label value min max step unit onChange" },
+  { label: "Toggle", type: "class", detail: "label value onChange" },
+  { label: "DrawTool", type: "class", detail: "label active color simplify closed hint onToggle onStroke" },
+  { label: "CameraPreview", type: "class", detail: "camera label width height" },
+  { label: "useState", type: "function", detail: "(initial) => [value, setValue]" },
+  { label: "useHardware", type: "function", detail: "() => { servo, motor, stepper, audio, led, rgb, pixel, signal, text, state, setSensor }" },
+  { label: "useFrame", type: "function", detail: "(({ dt, time, getRover, getCameraFrame, getBody, setPos, setVel, setColor, setScale, spawn, raycast, every }) => ...)" },
+];
+
+const tsx3d = (c: CompletionContext): CompletionResult | null => {
+  const m = c.matchBefore(/[A-Za-z_]\w*/);
+  if (!m && !c.explicit) return null;
+  return { from: m ? m.from : c.pos, options: LIOSLAB_3D_COMPLETIONS, validFor: /^\w*$/ };
+};
+
 const bpMarker = new class extends GutterMarker {
   toDOM(): HTMLElement {
     const dot = document.createElement("span");
@@ -227,6 +281,8 @@ export interface EditorOptions {
   keys?: KeyBinding[];
   /** Headers there are to include. */
   headers?: () => string[];
+  /** Optional full LSP context (multi-file, installed library headers, circuit-aware pins, cross-tab Go-to-Definition). */
+  lsp?: LspCodeMirrorOptions;
   /** Called when the user clicks the breakpoint gutter on a 1-based line. */
   onToggleBreakpoint?: (line: number) => void;
 }
@@ -235,18 +291,34 @@ export function editorState(doc: string, o: EditorOptions): EditorState {
   const language: Extension =
     o.language === "cpp" ? cpp()
     : o.language === "js" ? javascript()
+    : o.language === "tsx" ? javascript({ typescript: true, jsx: true })
     : o.language === "py" ? pythonLang
     : o.language === "txt" ? manifestLang
     : o.language === "md" ? markdownLang
     : o.language === "json" ? jsonLang
     : xml();
-  const sources = o.language === "cpp"
-    ? [arduino(o.headers ?? (() => [])), completeAnyWord]
-    : o.language === "py"
-      ? [micropython, completeAnyWord]
-      : o.language === "js"
-        ? [part, completeAnyWord]
-        : [completeAnyWord];
+
+  const lspOpts: LspCodeMirrorOptions | null =
+    o.language === "cpp" || o.language === "py"
+      ? o.lsp ?? {
+          getContext: (text) => ({
+            language: o.language as "cpp" | "py",
+            activeFile: o.language === "py" ? "main.py" : "sketch.ino",
+            files: [{ name: o.language === "py" ? "main.py" : "sketch.ino", text }],
+            board: "uno",
+            availableHeaders: o.headers?.() ?? [],
+          }),
+        }
+      : null;
+
+  const sources = lspOpts
+    ? [createLspCompletionSource(lspOpts), completeAnyWord]
+    : o.language === "tsx"
+      ? [tsx3d, completeAnyWord]
+    : o.language === "js"
+      ? [part, completeAnyWord]
+      : [completeAnyWord];
+  const lspExts: Extension[] = lspOpts ? createLspExtensions(lspOpts) : [];
   const debugExt: Extension[] = o.onToggleBreakpoint
     ? [
         breakpointField,
@@ -274,7 +346,7 @@ export function editorState(doc: string, o: EditorOptions): EditorState {
       EditorState.allowMultipleSelections.of(true), drawSelection(), dropCursor(), rectangularSelection(), crosshairCursor(),
       indentOnInput(), indentUnit.of("  "), bracketMatching(), closeBrackets(),
       search({ top: true }),
-      autocompletion({ override: sources, activateOnTyping: true }), highlightActiveLine(), highlightSelectionMatches(), EditorView.lineWrapping, language, syntaxHighlighting(colors), theme, lintGutter(),
+      autocompletion({ override: sources, activateOnTyping: true }), highlightActiveLine(), highlightSelectionMatches(), EditorView.lineWrapping, language, syntaxHighlighting(colors), theme, lintGutter(), ...lspExts,
       keymap.of([...vscodeKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),
       EditorView.contentAttributes.of({ "aria-label": o.label, spellcheck: "false" }),
       EditorView.updateListener.of((u) => {

@@ -772,41 +772,43 @@ export const pixels: PartDef[] = [
       + `<circle cx="14.2" cy="14.2" r="1.6" fill="#93c5fd" opacity=".75"/>`
       + `<circle cx="17.8" cy="17.6" r=".8" fill="#60a5fa" opacity=".5"/>`
       + `<circle id="rec" cx="27" cy="5" r="1.8" fill="#ef4444" opacity="0.18"/>`,
-    setup(part) {
-      // SCCB (I2C) slave at 0x30: responds to OV2640 PID=0x26, VER=0x42, MIDH=0x7F, MIDL=0xA2
-      const bank0 = new Uint8Array(256);
-      const bank1 = new Uint8Array(256);
-      bank1[0x0a] = 0x26; // PID
-      bank1[0x0b] = 0x42; // VER
-      bank1[0x1c] = 0x7f; // MIDH
-      bank1[0x1d] = 0xa2; // MIDL
-      let bank = 0, reg = 0, first = true, frames = 0;
-      part.keep(() => [bank0, bank1, bank, reg, first, frames], (v) => ([, , bank, reg, first, frames] = v));
-      part.i2c({
-        sda: "SIOD", scl: "SIOC", address: 0x30,
-        onStart: () => { first = true; return part.powered(2500); },
-        onWrite: (b) => {
-          if (first) { reg = b; first = false; }
-          else {
-            if (reg === 0xff) bank = b & 1;
-            else (bank ? bank1 : bank0)[reg] = b;
-            frames++;
-            reg = (reg + 1) & 0xff;
-          }
-        },
-        onRead: () => {
-          const v = (bank ? bank1 : bank0)[reg];
-          reg = (reg + 1) & 0xff;
-          return v;
-        },
-        onStop: () => { first = true; },
-      });
-      part.onFrame(() => {
-        part.show("rec", "opacity", frames > 0 ? 0.9 : 0.15);
-        part.state("pid", "0x2642");
-        part.state("frames", frames);
-      });
-    },
+    setup: ov2640Setup,
+  },
+  {
+    type: "ov2640-module", name: "OV2640 Camera Module (2MP)", category: "Sensor", width: 110, height: 80,
+    description: "2MP OV2640 DVP camera breakout with SCCB (I2C 0x30) and 8-bit parallel output. Supports built-in test pattern, live browser webcam, or uploaded photos on ESP32-S3.",
+    pins: [
+      { name: "3V3", x: 20, y: 0, kind: "vcc", info: "3.3 V power supply" },
+      { name: "GND", x: 30, y: 0, kind: "gnd", info: "Ground" },
+      { name: "SIOC", x: 40, y: 0, kind: "io", info: "SCCB (I2C) clock" },
+      { name: "SIOD", x: 50, y: 0, kind: "io", info: "SCCB (I2C) data (0x30)" },
+      { name: "VSYNC", x: 60, y: 0, kind: "io", info: "Vertical sync pulse" },
+      { name: "HREF", x: 70, y: 0, kind: "io", info: "Horizontal reference" },
+      { name: "PCLK", x: 80, y: 0, kind: "io", info: "Pixel clock" },
+      { name: "XCLK", x: 90, y: 0, kind: "io", info: "External master clock (20 MHz)" },
+      { name: "D7", x: 20, y: 80, kind: "io", info: "DVP data bit 7 (Y9)" },
+      { name: "D6", x: 30, y: 80, kind: "io", info: "DVP data bit 6 (Y8)" },
+      { name: "D5", x: 40, y: 80, kind: "io", info: "DVP data bit 5 (Y7)" },
+      { name: "D4", x: 50, y: 80, kind: "io", info: "DVP data bit 4 (Y6)" },
+      { name: "D3", x: 60, y: 80, kind: "io", info: "DVP data bit 3 (Y5)" },
+      { name: "D2", x: 70, y: 80, kind: "io", info: "DVP data bit 2 (Y4)" },
+      { name: "D1", x: 80, y: 80, kind: "io", info: "DVP data bit 1 (Y3)" },
+      { name: "D0", x: 90, y: 80, kind: "io", info: "DVP data bit 0 (Y2)" },
+    ],
+    svg: `<rect x="4" y="4" width="102" height="72" rx="4" fill="#13222b" stroke="#2c4858" stroke-width="1.2"/>`
+      + `<rect x="39" y="24" width="32" height="32" rx="3.5" fill="#16191f" stroke="#4b5360" stroke-width="1"/>`
+      + `<circle cx="55" cy="40" r="11.5" fill="#0b0d10" stroke="#646d7a" stroke-width="1.1"/>`
+      + `<circle cx="55" cy="40" r="8.2" fill="#151a22" stroke="#38404c" stroke-width=".8"/>`
+      + `<circle cx="55" cy="40" r="4.8" fill="#172554" stroke="#3b82f6" stroke-width=".6"/>`
+      + `<circle cx="53.2" cy="38.2" r="1.6" fill="#93c5fd" opacity=".75"/>`
+      + `<circle cx="56.8" cy="41.6" r=".8" fill="#60a5fa" opacity=".5"/>`
+      + `<circle id="rec" cx="95" cy="24" r="2.2" fill="#ef4444" opacity="0.2"/>`
+      + ["3V3", "GND", "SIOC", "SIOD", "VSYNC", "HREF", "PCLK", "XCLK"].map((n, i) => `<text x="${20 + i * 10}" y="14" text-anchor="middle" font-size="3.4" font-family="monospace" fill="#cbd5e1">${n}</text>`).join("")
+      + ["D7", "D6", "D5", "D4", "D3", "D2", "D1", "D0"].map((n, i) => `<text x="${20 + i * 10}" y="71" text-anchor="middle" font-size="4.2" font-family="monospace" fill="#cbd5e1">${n}</text>`).join("")
+      + `<text x="12" y="42" font-size="5" font-weight="700" font-family="monospace" fill="#94a3b8">OV</text>`
+      + `<text x="12" y="48" font-size="4.5" font-family="monospace" fill="#64748b">2640</text>`
+      + `<text x="77" y="42" font-size="4.5" font-family="monospace" fill="#94a3b8">2MP</text>`,
+    setup: ov2640Setup,
   },
   ...([
     ["st7735", "TFT 128×160 (ST7735, SPI)", 128, 160], ["st7789", "TFT 240×240 (ST7789, SPI)", 240, 240], ["st7789-320", "TFT 240×320 (ST7789, SPI)", 240, 320],
@@ -1148,4 +1150,63 @@ function glyphRow(ch: number, y: number): number {
   let bits = 0;
   for (let x = 0; x < 5; x++) if ((FONT5X8[(ch - 32) * 5 + x] >> y) & 1) bits |= 1 << (4 - x);
   return bits;
+}
+
+/** Shared OV2640 sensor model (SCCB 0x30 + live browser webcam / uploaded JPEG frame bridge). */
+function ov2640Setup(part: PartApi): void {
+  const bank0 = new Uint8Array(256);
+  const bank1 = new Uint8Array(256);
+  bank1[0x0a] = 0x26; // PID
+  bank1[0x0b] = 0x42; // VER
+  bank1[0x1c] = 0x7f; // MIDH
+  bank1[0x1d] = 0xa2; // MIDL
+  let bank = 0, reg = 0, first = true, frames = 0;
+  let source = "pattern";
+  let liveBytes = 0;
+  part.keep(
+    () => [bank0, bank1, bank, reg, first, frames, source, liveBytes],
+    (v) => ([, , bank, reg, first, frames, source, liveBytes] = v),
+  );
+  part.i2c({
+    sda: "SIOD", scl: "SIOC", address: 0x30,
+    onStart: () => { first = true; return part.powered(2500); },
+    onWrite: (b) => {
+      if (first) { reg = b; first = false; }
+      else {
+        if (reg === 0xff) bank = b & 1;
+        else (bank ? bank1 : bank0)[reg] = b;
+        frames++;
+        reg = (reg + 1) & 0xff;
+      }
+    },
+    onRead: () => {
+      const v = (bank ? bank1 : bank0)[reg];
+      reg = (reg + 1) & 0xff;
+      return v;
+    },
+    onStop: () => { first = true; },
+  });
+  part.onData((raw) => {
+    if (!raw || typeof raw !== "object") return;
+    const msg = (raw as { camFrame?: { jpeg: Uint8Array | null; fmt?: number; source?: string; rgb?: [number, number, number] } }).camFrame;
+    if (!msg) return;
+    const jpeg = msg.jpeg instanceof Uint8Array && msg.jpeg.length > 0 ? msg.jpeg : null;
+    part.setCameraFrame?.(jpeg, msg.fmt ?? 0);
+    if (Array.isArray(msg.rgb) && msg.rgb.length >= 3) {
+      bank0[0xd0] = Math.max(0, Math.min(255, Math.round(msg.rgb[0]))) & 0xff;
+      bank0[0xd1] = Math.max(0, Math.min(255, Math.round(msg.rgb[1]))) & 0xff;
+      bank0[0xd2] = Math.max(0, Math.min(255, Math.round(msg.rgb[2]))) & 0xff;
+      bank0[0xd3] = (bank0[0xd3] + 1) & 0xff;
+    }
+    source = jpeg ? (msg.source ?? "webcam") : "pattern";
+    liveBytes = jpeg ? jpeg.length : 0;
+  });
+  part.onFrame(() => {
+    const active = frames > 0 || source !== "pattern";
+    part.show("rec", "opacity", active ? 0.95 : 0.18);
+    part.state("pid", "0x2642");
+    part.state("source", source);
+    part.state("bytes", liveBytes);
+    part.state("frames", frames);
+  });
 }

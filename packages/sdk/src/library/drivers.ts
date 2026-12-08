@@ -13,13 +13,27 @@ const GATES: Record<string, (a: number, b: number) => number> = {
 
 /** Both halves of a bridge follow their inputs while enabled, in proportion to a pulse train. */
 function bridge(part: PartApi, enable: string | null, ins: string[], outs: string[], supply: string, drop: number): void {
+  // Deadband cache avoids triggering full analog MNA solves on every 976 Hz PWM edge when averaged duty is steady.
+  let lastMv: (number | null)[] = outs.map(() => null);
+  part.keep(() => [lastMv.slice()], (v) => { lastMv = v[0].slice(); });
   const update = () => {
+    const powered = part.powered(3000);
     const vs = Math.max(0, part.pin(supply).mv() - drop);
     const en = enable === null ? 1 : part.pin(enable).duty();
+    const active = powered && en > 0.01;
     ins.forEach((n, i) => {
       const o = part.pin(outs[i]);
-      if (part.powered(3000) && en > 0.01) o.analog(vs * part.pin(n).duty() * en, 2, 2000);
-      else o.release();
+      if (active) {
+        const mv = Math.round(vs * part.pin(n).duty() * en);
+        const prev = lastMv[i];
+        if (prev === null || Math.abs(mv - prev) >= 15) {
+          lastMv[i] = mv;
+          o.analog(mv, 2, 2000);
+        }
+      } else if (lastMv[i] !== null) {
+        lastMv[i] = null;
+        o.release();
+      }
     });
   };
   for (const n of [...ins, supply, ...(enable === null ? [] : [enable])]) part.pin(n).onVoltage(update);

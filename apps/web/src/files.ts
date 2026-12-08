@@ -6,6 +6,7 @@ export type { SourceFile };
 
 export const MAIN = "sketch.ino";
 export const README_FILE = "README.md";
+export const SCENE_FILE = "scene.tsx";
 export const DIAGRAM_FILE = "diagram.lioslab.json";
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,39}$/;
 const FILE_LEAF = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,59}\.(?:ino|h|hpp|c|cpp|S|py|md)$/;
@@ -16,7 +17,7 @@ const MAX_SIZE = 500_000;
 /** Whether a file belongs to the currently selected framework (shared docs/manifests are always shown). */
 export function isFileVisibleForMode(name: string, mode: "cpp" | "py"): boolean {
   const low = name.toLowerCase();
-  if (low === "libraries.txt" || low === DIAGRAM_FILE || low.endsWith(".md")) return true;
+  if (low === "libraries.txt" || low === DIAGRAM_FILE || low === SCENE_FILE || low.endsWith(".md")) return true;
   if (mode === "py") return low.endsWith(".py");
   return !low.endsWith(".py");
 }
@@ -107,6 +108,7 @@ export function buildFileTree(
       if (!isRoot) return 2;
       const low = n.name.toLowerCase();
       if (low.endsWith(".ino") || low === "main.py") return 1;
+      if (low === SCENE_FILE) return 2.5;
       if (low === "libraries.txt") return 3;
       if (low === "readme.md") return 4;
       if (low === DIAGRAM_FILE) return 5;

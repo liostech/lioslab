@@ -1,7 +1,8 @@
 import { setIcon } from "./icons.ts";
-import { Board, BOARD_LIST, BOARDS, Cluster, CTRL_A, CTRL_B, CTRL_C, IDLE_HEX, MAX_BOARDS, MICROPYTHON_CATALOG, MICROPYTHON_RUNTIMES, NO_BOARD, PALETTE, PYTHON_TEMPLATES, RawPasteUploader, Stop, addressForLine, assignLanNodes, boardsOf, bundlePythonModules, chipOf, decodeShareHash, deployMethod, encodeRawReplExec, lineForAddress, partsTour, propsOf, seat, type BenchUpdate, type BoardInstance, type CardFile, type Feed, type LoadResult, type PartDef, type Project, type SourceLine, type VirtualLink } from "@lioslab/sdk";
+import { Board, BOARD_LIST, BOARDS, Cluster, compileTsxScene, CTRL_A, CTRL_B, CTRL_C, IDLE_HEX, MAX_BOARDS, MICROPYTHON_CATALOG, MICROPYTHON_RUNTIMES, NO_BOARD, PALETTE, PYTHON_TEMPLATES, RawPasteUploader, Stop, addressForLine, assignLanNodes, boardsOf, bundlePythonModules, chipOf, decodeShareHash, defaultRobotScene, deployMethod, encodeRawReplExec, lineForAddress, partsTour, propsOf, seat, type BenchUpdate, type BoardInstance, type CardFile, type Feed, type LoadResult, type PartDef, type Project, type RobotScene, type SourceLine, type VirtualLink } from "@lioslab/sdk";
 import { CardFolders } from "./card-folder.ts";
 import { MicInput } from "./mic-input.ts";
+import { CamInput } from "./cam-input.ts";
 import { PcmMic, PcmPlayer, type PcmChunk } from "./pcm-audio.ts";
 import { BenchView } from "./bench-view.ts";
 import { createBoardPicker } from "./board-picker.ts";
@@ -20,6 +21,8 @@ import { HOSTED, LAB, LEARN } from "./host.ts";
 import { LANG, LANGS, setLang, t, tl } from "./lang.ts";
 import { menu } from "./menu.ts";
 import { MULTI_BOARD_PRESETS } from "./multi-demos.ts";
+import { ROBOT_PRESETS } from "./robot-presets.ts";
+import type { Robot3DPanel } from "./robot3d.ts";
 import { OfflineDialog } from "./offline.ts";
 import { confirmDialog } from "./prompt-dialog.ts";
 import { CrashWatcher } from "./crash-reporter.ts";
@@ -125,10 +128,35 @@ const how = menu("Run options", "sliders", { quiet: true, end: true },
   h("div", { className: "row" }, backBtn, backPick));
 const langs = h("div", { className: "langs", role: "group", "aria-label": "Language" },
   ...LANGS.map(([id, name]) => h("button", { title: name, "aria-label": name, "aria-pressed": String(id === LANG), onclick: () => setLang(id) }, id.toUpperCase())));
+const themeBtn = !LAB && !LEARN ? (() => {
+  const root = document.documentElement;
+  const saved = localStorage.getItem("lioslab-theme");
+  const initial: "dark" | "light" =
+    saved === "light" || saved === "dark" ? saved : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  root.dataset.theme = initial;
+  const btn = h("button", { type: "button", className: "icon quiet theme-toggle" }) as HTMLButtonElement;
+  const paint = () => {
+    const isLight = root.dataset.theme === "light";
+    const lbl = isLight ? t("Switch to dark mode") : t("Switch to light mode");
+    btn.title = lbl;
+    btn.setAttribute("aria-label", lbl);
+    btn.innerHTML = isLight
+      ? '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+      : '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+  };
+  btn.onclick = () => {
+    const next: "dark" | "light" = root.dataset.theme === "light" ? "dark" : "light";
+    root.dataset.theme = next;
+    keep("lioslab-theme", next);
+    paint();
+  };
+  paint();
+  return btn;
+})() : null;
 const codeBtn = h("button", { className: "icon quiet codes", "data-icon": "panel", title: "Show or hide the code", "aria-label": "Code", onclick: () => showCode(app.dataset.code === "off") });
 const moreBtn = h("button", { className: "icon more-btn", "data-icon": "menu", title: "More", "aria-label": "More", "aria-expanded": "false", onclick: () => showMore(!more.classList.contains("open")) });
 const sep = () => h("span", { className: "top-sep", "aria-hidden": "true" });
-const more = h("div", { className: "more" }, sep(), demoPick, project, shareBtn, sep(), undoBtn, redoBtn, langs, codeBtn);
+const more = h("div", { className: "more" }, sep(), demoPick, project, shareBtn, sep(), undoBtn, redoBtn, langs, ...(themeBtn ? [themeBtn] : []), codeBtn);
 function showMore(on: boolean): void {
   more.classList.toggle("open", on);
   moreBtn.setAttribute("aria-expanded", String(on));
@@ -152,10 +180,14 @@ function go(to: Place): void {
   logic.draw();
 }
 
+const logoMark = svg("svg", { "aria-hidden": "true", width: 20, height: 20, viewBox: "0 0 22 22" },
+  svg("rect", { width: 22, height: 22, rx: 4.5, fill: "var(--accent)" }),
+  svg("path", { d: "M5.5 5.5h4.5v4.5H5.5zM12 5.5h4.5v4.5H12zM5.5 12h4.5v4.5H5.5z", fill: "var(--accent-ink)" }),
+);
 const topLeft = h("div", { className: "top-left" },
   LEARN ? h("a", { className: "logo", href: "/", title: "lioslab learn" }, "lioslab learn")
     : LAB ? h("a", { className: "logo", href: "/", title: "Lioslab" }, "Lioslab")
-    : h("strong", { className: "logo" }, "lioslab"),
+    : h("strong", { className: "logo" }, logoMark, h("span", {}, "lioslab")),
   boardPick.el, addBoardMenu, more,
 );
 const offline = new OfflineDialog(ASSETS);
@@ -207,6 +239,23 @@ pcmMic.onPcm = (partId, rate, samples) => {
   inspector.tick(view.selection);
 };
 pcmMic.onChange = () => inspector.render(view.selection);
+// Live browser webcam & uploaded photo bridge for OV2640 camera modules & camera boards.
+const camInput = new CamInput();
+inspector.camInput = camInput;
+camInput.onFrame = (partId, jpeg, source) => {
+  const slash = partId.indexOf("/");
+  if (slash > 0) {
+    const boardId = partId.slice(0, slash);
+    const localId = partId.slice(slash + 1);
+    cluster.get(boardId)?.sendData(localId, { camFrame: { jpeg, fmt: 0, source } });
+    return;
+  }
+  for (const inst of boardsOf(store.project)) {
+    cluster.get(inst.id)?.sendData(partId, { camFrame: { jpeg, fmt: 0, source } });
+  }
+};
+camInput.onChange = () => inspector.render(view.selection);
+camInput.onPreview = (partId, url, bytes) => inspector.updateCamPreview(partId, url, bytes);
 const editor = new PartEditor(store);
 const designer = new IcDesigner(store);
 const inside = new InsideView();
@@ -281,6 +330,7 @@ const keys = h("dialog", { className: "deploy" }, h("h2", {}, "Keys"),
   ].flatMap(([k, what]) => [h("dt", {}, h("kbd", {}, k)), h("dd", {}, what)])),
   h("div", { className: "buttons" }, h("button", { onclick: () => keys.close() }, "Close")));
 document.body.append(keys);
+const FLOATING_PARTS = !LEARN;
 const partsFab = h("button", {
   type: "button",
   className: "parts-fab",
@@ -288,7 +338,7 @@ const partsFab = h("button", {
   title: "Add parts (A)",
   "aria-label": "Add parts (A)",
   "aria-expanded": "false",
-  hidden: !LAB,
+  hidden: !FLOATING_PARTS,
   onclick: () => showParts(app.dataset.parts !== "on", true),
 }, "Parts", h("kbd", {}, "A"));
 const muteBtn = h("button", {
@@ -308,11 +358,153 @@ const muteBtn = h("button", {
   },
 });
 const hint = h("p", { className: "hint" });
+const robotSlot = h("div", { className: "r3d-slot", hidden: true });
+let robotPanel: Robot3DPanel | null = null;
+let robotLoading: Promise<Robot3DPanel> | null = null;
+let robotSelfEditing = false;
+
+const mode2dBtn = h("button", {
+  type: "button",
+  className: "stage-mode-btn",
+  title: "2D Circuit Bench only",
+  "aria-label": "2D Bench",
+  "aria-pressed": "true",
+  onclick: () => closeRobot3d(),
+}, "2D") as HTMLButtonElement;
+
+const modeSplitBtn = h("button", {
+  type: "button",
+  className: "stage-mode-btn",
+  title: "Split 2D Circuit + 3D Robot Simulation",
+  "aria-label": "Split 2D and 3D",
+  "aria-pressed": "false",
+  onclick: () => void openRobot3d("split", false),
+}, "Split") as HTMLButtonElement;
+
+const mode3dBtn = h("button", {
+  type: "button",
+  className: "stage-mode-btn",
+  title: "Full 3D Robot Simulation (pauses 2D SVG repaint for higher FPS)",
+  "aria-label": "3D Robot Full",
+  "aria-pressed": "false",
+  onclick: () => void openRobot3d("full", false),
+}, "3D") as HTMLButtonElement;
+
+const studioQuickBtn = h("button", {
+  type: "button",
+  className: "r3d-toggle",
+  title: "Open scene.tsx in the file navigator + 3D physics view",
+  "aria-label": "3D Scene TSX",
+  onclick: () => {
+    void openRobot3d(stage.dataset.robot === "full" ? "full" : "split", false);
+    sketch.openSceneTsx();
+  },
+}, "scene.tsx") as HTMLButtonElement;
+
+function syncStageModeButtons(mode: "2d" | "split" | "full"): void {
+  mode2dBtn.setAttribute("aria-pressed", String(mode === "2d"));
+  modeSplitBtn.setAttribute("aria-pressed", String(mode === "split"));
+  mode3dBtn.setAttribute("aria-pressed", String(mode === "full"));
+}
+
+async function ensureRobotPanel(): Promise<Robot3DPanel> {
+  if (robotPanel) return robotPanel;
+  if (!robotLoading) {
+    robotLoading = import("./robot3d.ts").then(({ Robot3DPanel }) => {
+      const panel = new Robot3DPanel({
+        getScene: () => store.project.robot ?? defaultRobotScene("obstacle"),
+        setScene: (scene: RobotScene) => {
+          robotSelfEditing = true;
+          try {
+            store.setRobot(scene);
+          } finally {
+            robotSelfEditing = false;
+          }
+          sketch.refreshSceneView();
+        },
+        onOpenSceneFile: () => sketch.openSceneTsx(),
+        getParts: () => store.project.parts,
+        getBoard: () => activeInst().board,
+        getSketchExcerpt: () => sketch.files()[0]?.text ?? "",
+        onSpawnBenchPart: (type: string) => {
+          const def = store.def(type);
+          if (!def) return null;
+          if (cluster.anyRunning) {
+            cluster.pauseAll();
+            silence();
+            refreshButtons();
+          }
+          const at = view.freeSpot(def);
+          const id = store.addPart(def, at.x, at.y);
+          view.reveal();
+          return id;
+        },
+        isRunning: () => cluster.anyRunning,
+        onSensor: (partId, key, value) => {
+          view.controls.set(`${partId}.${key}`, value);
+          cluster.setControl(partId, key, value);
+          inspector.tick(view.selection);
+        },
+        onCameraFrame: (partId, jpeg, rgb) => {
+          const payload = { camFrame: { jpeg, fmt: 0, source: "sim3d", rgb } };
+          for (const inst of boardsOf(store.project)) {
+            const b = cluster.get(inst.id);
+            if (!b) continue;
+            b.sendData(partId, payload);
+            for (const fc of BOARDS[inst.board]?.fixed ?? []) {
+              if ((fc.part.type === "ov2640-cam" || fc.part.type === "ov2640-module") && fc.part.id !== partId) {
+                b.sendData(fc.part.id, payload);
+              }
+            }
+            for (const p of store.project.parts) {
+              if ((p.type === "ov2640-module" || p.type === "ov2640-cam") && p.id !== partId) {
+                b.sendData(p.id, payload);
+              }
+            }
+          }
+        },
+        onLayoutChange: (mode) => {
+          stage.dataset.robot = mode;
+          syncStageModeButtons(mode);
+          requestAnimationFrame(() => view.fit());
+        },
+        onClose: () => closeRobot3d(),
+      });
+      robotSlot.replaceChildren(panel.el);
+      robotPanel = panel;
+      return panel;
+    });
+  }
+  return robotLoading;
+}
+
+async function openRobot3d(layout: "split" | "full" = "split", resetPose = false): Promise<Robot3DPanel> {
+  robotSlot.hidden = false;
+  stage.dataset.robot = layout;
+  syncStageModeButtons(layout);
+  const panel = await ensureRobotPanel();
+  panel.setVisible(true);
+  panel.setLayout(layout);
+  panel.syncFromProject(resetPose);
+  requestAnimationFrame(() => view.fit());
+  return panel;
+}
+
+function closeRobot3d(): void {
+  robotSlot.hidden = true;
+  delete stage.dataset.robot;
+  syncStageModeButtons("2d");
+  robotPanel?.setVisible(false);
+  requestAnimationFrame(() => view.fit());
+}
+
 stage.append(
   h("div", { className: "stage-tools" },
     h("div", { className: "set" }, h("button", { className: "icon", onclick: () => view.zoom(0.8), title: "Zoom out", "aria-label": "Zoom out", "data-icon": "zoomOut" }), h("button", { className: "icon", onclick: () => view.zoom(1.25), title: "Zoom in", "aria-label": "Zoom in", "data-icon": "zoomIn" }), h("button", { onclick: () => view.fit() }, "Fit")),
-    h("div", { className: "set" }, toggle("Color wires by voltage", "bolt", (on) => { view.showLevels = on; view.paintLevels(); }), muteBtn, h("button", { className: "icon", "data-icon": "keys", title: "Keys", "aria-label": "Keys", onclick: () => keys.showModal() }))),
-  stageStatus, partsFab, shareCard, hint, note, side);
+    h("div", { className: "set" }, toggle("Color wires by voltage", "bolt", (on) => { view.showLevels = on; view.paintLevels(); }), muteBtn, h("button", { className: "icon", "data-icon": "keys", title: "Keys", "aria-label": "Keys", onclick: () => keys.showModal() })),
+    h("div", { className: "set stage-modes", role: "group", "aria-label": "Stage view mode" }, mode2dBtn, modeSplitBtn, mode3dBtn),
+    h("div", { className: "set" }, studioQuickBtn)),
+  stageStatus, partsFab, shareCard, hint, note, side, robotSlot);
 
 /** What to do next, while there is little on the bench. */
 let wiring: string | null = null;
@@ -350,6 +542,17 @@ sketch.onApplyDiagramJson = (raw) => {
   } catch {
     return false;
   }
+};
+sketch.onGetSceneTsx = () => (robotPanel?.getScene() ?? store.project.robot ?? defaultRobotScene("obstacle")).code;
+sketch.onApplySceneTsx = (code) => {
+  const cur = robotPanel?.getScene() ?? store.project.robot ?? defaultRobotScene("obstacle");
+  if (robotPanel) {
+    return robotPanel.setCode(code, cur.title, false);
+  }
+  const check = compileTsxScene(code);
+  if (!check.ok) return { ok: false, error: check.error };
+  store.setRobot({ ...cur, code });
+  return { ok: true, error: "" };
 };
 offline.init();
 codeSide.append(sketch.el);
@@ -485,6 +688,7 @@ async function resetBoards(): Promise<void> {
     m.tail = "";
   }
   cluster.resetAll(loadedBoards);
+  robotPanel?.resetPose();
   serial.clear();
   traffic.clear();
   const inst = activeInst();
@@ -733,10 +937,10 @@ grip(dock, "Height of the panel", "lioslab.dock", "--dock", "y", 200, () => wind
 grip(codeSide, "Width of the code", "lioslab.code", "--code", "x", Math.round(Math.max(320, Math.min(480, window.innerWidth * 0.3))), () => window.innerWidth - 560);
 function showParts(on: boolean, focusSearch = false): void {
   app.dataset.parts = on ? "on" : "off";
-  partsFab.hidden = !LAB && on;
+  partsFab.hidden = !FLOATING_PARTS && on;
   partsFab.setAttribute("aria-expanded", String(on));
-  partsFab.classList.toggle("open", LAB && on);
-  if (!LAB) keep("lioslab.parts.open", on ? "1" : "0");
+  partsFab.classList.toggle("open", FLOATING_PARTS && on);
+  if (!FLOATING_PARTS) keep("lioslab.parts.open", on ? "1" : "0");
   if (on && focusSearch) requestAnimationFrame(() => search.focus());
   requestAnimationFrame(() => logic.draw());
 }
@@ -779,17 +983,17 @@ const paletteList = h("div", { className: "list" });
 palette.append(
   h("div", { className: "palette-head" },
     h("div", { className: "palette-search-row" }, search, paletteCloseBtn),
-    h("button", { "data-icon": "cpu", onclick: () => { if (LAB) showParts(false); designer.openNew(); }, title: "Make a chip of logic blocks and parts, without code" }, "IC Designer"),
+    h("button", { "data-icon": "cpu", onclick: () => { if (FLOATING_PARTS) showParts(false); designer.openNew(); }, title: "Make a chip of logic blocks and parts, without code" }, "IC Designer"),
     ...(LEARN ? [] : [
-      h("button", { onclick: () => { if (LAB) showParts(false); editor.openNew(); }, title: "New part" }, "New"),
+      h("button", { onclick: () => { if (FLOATING_PARTS) showParts(false); editor.openNew(); }, title: "New part" }, "New"),
       h("button", { onclick: () => partFile.click(), title: "Import part" }, "Import"),
       partFile,
     ])),
   paletteList,
 );
 const savedParts = localStorage.getItem("lioslab.parts.open");
-showParts(LAB ? false : (savedParts !== null ? savedParts !== "0" : true));
-if (LAB) {
+showParts(FLOATING_PARTS ? false : (savedParts !== null ? savedParts !== "0" : true));
+if (FLOATING_PARTS) {
   document.addEventListener("pointerdown", (e) => {
     if (window.innerWidth <= 900 || app.dataset.parts !== "on") return;
     const target = e.target as Element | null;
@@ -1043,12 +1247,15 @@ function syncActiveUi(): void {
           ] : []),
         )]
       : [];
+    const robotGroup = h("optgroup", { label: t("3D Robotics") },
+      ...ROBOT_PRESETS.map((p) => h("option", { value: `robot:${p.id}` }, p.name)));
     const presetGroup = h("optgroup", { label: t("Multi-board") },
       ...MULTI_BOARD_PRESETS.map((p) => h("option", { value: `preset:${p.id}` }, p.name)));
     demoPick.replaceChildren(
       h("option", { value: "" }, "Examples"),
       ...def.demos.map((d) => h("option", { value: d.file }, d.name)),
       ...mpyGroup,
+      robotGroup,
       presetGroup,
     );
   }
@@ -1388,8 +1595,10 @@ function flushRender(now: number): void {
 
   if (pendingBench.size) {
     const bt0 = performance.now();
+    const hideBench = stage.dataset.robot === "full";
     for (const u of pendingBench.values()) {
-      view.apply(u);
+      if (!hideBench) view.apply(u);
+      robotPanel?.applyBench(u);
       if (inside.open) inside.apply(u);
     }
     pendingBench.clear();
@@ -1401,6 +1610,7 @@ function flushRender(now: number): void {
   const inst = activeInst();
   const b = cluster.get(inst.id);
   if (b) {
+    robotPanel?.syncSimTime(b.timeMs);
     if (!logic.el.hidden) {
       const lt0 = performance.now();
       logic.draw();
@@ -1578,6 +1788,7 @@ function sendProject(): void {
   for (const b of cluster.boards.values()) {
     for (const p of store.project.parts) if (p.type === "sdcard") void fillCard(b, p.id);
   }
+  camInput.resendAll();
 }
 
 /** Sets sliders and switches of the parts that are still there back to where they were. Buttons let go. */
@@ -1706,11 +1917,38 @@ async function loadMultiPreset(id: string): Promise<void> {
   say(t("Loaded {0}. Press Run All to compile & start.", preset.name));
 }
 
+async function loadRobotPreset(id: string): Promise<void> {
+  const preset = ROBOT_PRESETS.find((p) => p.id === id);
+  if (!preset) return;
+  const had = store.project.parts.length || boardsOf(store.project).length > 1;
+  if (had && !await confirmDialog({ title: t("Replace circuit"), message: t("Replace what is on the bench with this example's circuit? Undo brings it back."), confirmLabel: t("Replace") })) return;
+  silence();
+  cluster.dispose();
+  firmwares.clear();
+  loadedBoards.clear();
+  serial.clear();
+  traffic.clear();
+  logic.clearTraces();
+  view.select(null);
+  sketch.resetSessions();
+  activeBoardId = "board";
+  store.saveFiles(store.fileKey("board", preset.project.board), preset.files);
+  sketch.bumpEdits("board");
+  activeShare = null;
+  renderShareCard();
+  store.replace(structuredClone(preset.project));
+  await openRobot3d("split", true);
+  view.fit();
+  await starting;
+  say(t("Loaded {0}. Press Run to compile & drive.", preset.name));
+}
+
 async function loadDemo(file: string): Promise<void> {
   demoPick.value = "";
   if (!file) return;
   showMore(false);
   go("bench");
+  if (file.startsWith("robot:")) return loadRobotPreset(file.slice("robot:".length));
   if (file.startsWith("preset:")) return loadMultiPreset(file.slice("preset:".length));
   if (file.startsWith("micropython:")) {
     await starting;
@@ -2184,6 +2422,7 @@ async function applyProjectPayload(
   activeShare = opts.meta ?? null;
   renderShareCard();
   store.replace(p);
+  if (p.robot) void openRobot3d("split", true);
   view.fit();
   await starting;
   return true;
@@ -2347,10 +2586,18 @@ editor.onSaved = (def) => {
 
 store.onChange((what) => {
   sketch.refreshDiagramView();
+  sketch.refreshSceneView();
   const partIds = new Set(store.project.parts.map((p) => p.id));
   mic.retain(partIds);
   pcmMic.retain(partIds);
   pcmOut.retain(partIds);
+  const camIds = new Set(partIds);
+  for (const inst of boardsOf(store.project)) {
+    for (const f of BOARDS[inst.board]?.fixed ?? []) {
+      camIds.add(inst.id === "board" ? f.part.id : `${inst.id}/${f.part.id}`);
+    }
+  }
+  camInput.retain(camIds);
   if (view.selection?.kind === "part") {
     const id = view.selection.id;
     if (!store.project.parts.some((p) => p.id === id)) view.selection = null;
@@ -2364,12 +2611,16 @@ store.onChange((what) => {
     perf.fullRebuilds++;
     view.rebuild();
     view.fit();
+    robotPanel?.clearLive();
+    if (!robotSelfEditing) robotPanel?.syncFromProject(false);
     void startBoard();
   } else if (what === "circuit") {
     // The circuit is built again; sliders and switches keep where they were set.
     const kept = new Map(view.controls);
     view.clearLive();
     view.controls.clear();
+    robotPanel?.clearLive();
+    if (!robotSelfEditing) robotPanel?.syncFromProject(false);
     silence();
     perf.fullRebuilds++;
     view.rebuild();
@@ -2382,6 +2633,7 @@ store.onChange((what) => {
   } else {
     perf.layoutSyncs++;
     view.syncLayout();
+    if (!robotSelfEditing) robotPanel?.syncFromProject(false);
   }
   inspector.render(view.selection);
   renderPalette();
@@ -2458,7 +2710,7 @@ window.addEventListener("keydown", (ev) => {
   else if (ev.key === "Escape") {
     view.cancelWire();
     view.select(null);
-    if (LAB && app.dataset.parts === "on") showParts(false);
+    if (FLOATING_PARTS && app.dataset.parts === "on") showParts(false);
   } else if (ev.key === " " && !on.closest("button, summary")) {
     ev.preventDefault();
     act();
@@ -2520,6 +2772,29 @@ void loadSharedFromUrl();
       silence();
       refreshButtons();
     }
+  },
+  robot3d: {
+    open: (layout: "split" | "full" = "split") => openRobot3d(layout, false),
+    openTsx: async () => {
+      await openRobot3d("split", false);
+      sketch.openSceneTsx();
+    },
+    close: () => closeRobot3d(),
+    reset: () => robotPanel?.resetPose(),
+    stats: () => robotPanel?.stats() ?? null,
+    autoBuild: async () => {
+      const panel = await openRobot3d("split", false);
+      panel.autoBuildFromBench();
+    },
+    getScene: () => robotPanel?.getScene() ?? store.project.robot ?? defaultRobotScene("obstacle"),
+    setCode: async (code: string, title?: string) => {
+      const panel = await openRobot3d("split", false);
+      return panel.setCode(code, title, true);
+    },
+    setScene: async (raw: unknown) => {
+      const panel = await openRobot3d("split", false);
+      return panel.setCustomScene(raw, true);
+    },
   },
   stop: () => stopBoards(),
   restart: () => restartBoards(),

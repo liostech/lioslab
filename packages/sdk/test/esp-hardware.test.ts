@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { LIBRARY } from "../src/index.ts";
 import { CTRL_C, encodeRawReplExec, MICROPYTHON_RUNTIMES } from "../src/micropython.ts";
 import { file, Rig } from "./rig.ts";
 
@@ -144,4 +145,33 @@ test("Real current draw (INMP441, MAX98357A, SG90) and 3.3 V brownout overload w
     warns.some((w) => w.includes("board:") && w.includes("3.3 V rail overload") && w.includes("brownout")),
     `expected 3.3 V brownout warning, got: ${JSON.stringify(warns)}`,
   );
+});
+
+test("Standalone ov2640-module and onboard xiao-esp32s3-sense camera accept live host JPEG frames", async () => {
+  const mod = LIBRARY["ov2640-module"];
+  assert.ok(mod, "ov2640-module should be registered in LIBRARY");
+  assert.equal(mod.category, "Sensors");
+  assert.equal(mod.pins.length, 16);
+
+  const rig = await Rig.make("xiao-esp32s3-sense", file(`runtimes/${MICROPYTHON_RUNTIMES.esp32s3.file}`), {
+    parts: [{ id: "extcam", type: "ov2640-module", x: 180, y: 40, rotate: 0, props: {} }],
+    wires: [
+      { from: "board.3V3", to: "extcam.3V3" },
+      { from: "board.GND", to: "extcam.GND" },
+    ],
+  });
+  const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+  rig.bench.sendData("sense-cam", { camFrame: { jpeg: fakeJpeg, fmt: 0, source: "webcam" } });
+  rig.bench.sendData("extcam", { camFrame: { jpeg: fakeJpeg, fmt: 0, source: "image" } });
+  rig.run(10);
+  assert.equal(rig.shown("sense-cam", "source"), "webcam");
+  assert.equal(rig.shown("sense-cam", "bytes"), fakeJpeg.length);
+  assert.equal(rig.shown("extcam", "source"), "image");
+  assert.equal(rig.shown("extcam", "bytes"), fakeJpeg.length);
+
+  // Reverting to test pattern clears live bytes cleanly
+  rig.bench.sendData("sense-cam", { camFrame: { jpeg: null, fmt: 0, source: "pattern" } });
+  rig.run(10);
+  assert.equal(rig.shown("sense-cam", "source"), "pattern");
+  assert.equal(rig.shown("sense-cam", "bytes"), 0);
 });

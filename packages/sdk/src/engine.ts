@@ -21,6 +21,9 @@ interface Exports {
   lio_region_len(id: number): number;
   lio_region_base(id: number): number;
   lio_set_flash_size?(bytes: number): number;
+  lio_cam_buf?(): number;
+  lio_cam_cap?(): number;
+  lio_cam_commit?(len: number, fmt: number): void;
   lio_reset(): void;
   lio_run(maxCycles: number): number;
   lio_step(): number;
@@ -263,6 +266,24 @@ export class Engine {
       return applied;
     }
     return this.regions[Region.Flash]?.length ?? 0;
+  }
+
+  /**
+   * Push a live camera frame (JPEG bytes by default, fmt=0) into the WASM SoC camera
+   * staging buffer (ESP32-S3 LCD_CAM). Passing `null` or empty reverts to built-in color bars.
+   */
+  setCameraFrame(data: Uint8Array | null, fmt = 0): void {
+    if (!this.x.lio_cam_buf || !this.x.lio_cam_commit) return;
+    if (!data || data.length === 0) {
+      this.x.lio_cam_commit(0, 0);
+      return;
+    }
+    const ptr = this.x.lio_cam_buf() >>> 0;
+    const cap = this.x.lio_cam_cap?.() ?? 65536;
+    if (!ptr || !cap) return;
+    const n = Math.min(data.length, cap);
+    new Uint8Array(this.x.memory.buffer, ptr, n).set(data.subarray(0, n));
+    this.x.lio_cam_commit(n, fmt >>> 0);
   }
 
   /** Erase flash, write the image, and reset. */

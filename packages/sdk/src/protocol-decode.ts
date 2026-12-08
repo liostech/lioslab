@@ -12,80 +12,119 @@ export interface DecodedFrame {
   kind: "start" | "stop" | "addr" | "data" | "nack";
 }
 
-function levelAt(tr: LogicTrace, time: number): number {
+function lowerBound(ts: readonly number[], time: number): number {
   let lo = 0;
-  let hi = tr.t.length;
+  let hi = ts.length;
   while (lo < hi) {
     const m = (lo + hi) >> 1;
-    if (tr.t[m] <= time) lo = m + 1;
+    if (ts[m] < time) lo = m + 1;
     else hi = m;
   }
-  return lo > 0 ? tr.v[lo - 1] : 1;
+  return lo;
 }
 
+function upperBound(ts: readonly number[], time: number): number {
+  let lo = 0;
+  let hi = ts.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (ts[m] <= time) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
+}
+
+function levelAt(tr: LogicTrace, time: number): number {
+  const idx = upperBound(tr.t, time);
+  return idx > 0 ? tr.v[idx - 1] : 1;
+}
+
+const HEX_BYTE = Array.from({ length: 256 }, (_, b) => `0x${b.toString(16).toUpperCase().padStart(2, "0")}`);
+
 function fmtByte(b: number): string {
-  const hex = `0x${b.toString(16).toUpperCase().padStart(2, "0")}`;
+  const hex = HEX_BYTE[b & 0xff];
   if (b >= 32 && b <= 126) return `${hex} '${String.fromCharCode(b)}'`;
   return hex;
 }
 
 /** Decode I2C frames (START, 7-bit address + R/W, data bytes + ACK/NACK, STOP) in [tStart, tEnd]. */
 export function decodeI2c(scl: LogicTrace, sda: LogicTrace, tStart: number, tEnd: number): DecodedFrame[] {
-  const events: { t: number; pin: "scl" | "sda"; v: number }[] = [];
-  for (let i = 0; i < scl.t.length; i++) {
-    if (scl.t[i] >= tStart && scl.t[i] <= tEnd) events.push({ t: scl.t[i], pin: "scl", v: scl.v[i] });
-  }
-  for (let i = 0; i < sda.t.length; i++) {
-    if (sda.t[i] >= tStart && sda.t[i] <= tEnd) events.push({ t: sda.t[i], pin: "sda", v: sda.v[i] });
-  }
-  events.sort((a, b) => a.t - b.t);
+  // O(N+M) zero-allocation two-pointer merge over pre-sorted traces (replaces O((N+M) log(N+M)) copy+sort).
+  const sclT = scl.t;
+  const sclV = scl.v;
+  const sdaT = sda.t;
+  const sdaV = sda.v;
+  let i = lowerBound(sclT, tStart);
+  let j = lowerBound(sdaT, tStart);
 
   const out: DecodedFrame[] = [];
-  let curScl = levelAt(scl, tStart);
-  let curSda = levelAt(sda, tStart);
+  let curScl = i > 0 ? (sclT[i] === tStart ? (i > 0 ? sclV[i - 1] : 1) : sclV[i - 1]) : 1;
+  let curSda = j > 0 ? sdaV[j - 1] : 1;
+  // Match exact `levelAt(tr, tStart)` initial state before replaying events at `t >= tStart`.
+  curScl = levelAt(scl, tStart);
+  curSda = levelAt(sda, tStart);
   let active = false;
   let expectAddr = false;
   let bits = 0;
   let byte = 0;
   let byteStart = tStart;
 
-  for (const ev of events) {
+  while (true) {
+    const hasI = i < sclT.length && sclT[i] <= tEnd;
+    const hasJ = j < sdaT.length && sdaT[j] <= tEnd;
+    if (!hasI && !hasJ) break;
+
+    let isScl: boolean;
+    let evT: number;
+    let evV: number;
+    if (hasI && (!hasJ || sclT[i] <= sdaT[j])) {
+      isScl = true;
+      evT = sclT[i];
+      evV = sclV[i];
+      i++;
+    } else {
+      isScl = false;
+      evT = sdaT[j];
+      evV = sdaV[j];
+      j++;
+    }
+
     const prevScl = curScl;
     const prevSda = curSda;
-    if (ev.pin === "scl") curScl = ev.v;
-    else curSda = ev.v;
+    if (isScl) curScl = evV;
+    else curSda = evV;
 
     // START: SDA falls while SCL is HIGH
-    if (ev.pin === "sda" && prevSda === 1 && curSda === 0 && curScl === 1) {
+    if (!isScl && prevSda === 1 && curSda === 0 && curScl === 1) {
       active = true;
       expectAddr = true;
       bits = 0;
       byte = 0;
-      byteStart = ev.t;
-      out.push({ t0: ev.t, t1: ev.t, label: "S", kind: "start" });
+      byteStart = evT;
+      out.push({ t0: evT, t1: evT, label: "S", kind: "start" });
       continue;
     }
     // STOP: SDA rises while SCL is HIGH
-    if (ev.pin === "sda" && prevSda === 0 && curSda === 1 && curScl === 1) {
+    if (!isScl && prevSda === 0 && curSda === 1 && curScl === 1) {
       active = false;
-      out.push({ t0: ev.t, t1: ev.t, label: "P", kind: "stop" });
+      out.push({ t0: evT, t1: evT, label: "P", kind: "stop" });
       continue;
     }
     // Sample on SCL rising edge
-    if (active && ev.pin === "scl" && prevScl === 0 && curScl === 1) {
-      if (bits === 0) byteStart = ev.t;
+    if (active && isScl && prevScl === 0 && curScl === 1) {
+      if (bits === 0) byteStart = evT;
       if (bits < 8) {
         byte = (byte << 1) | (curSda ? 1 : 0);
         bits++;
       } else {
         const ack = curSda === 0;
         if (expectAddr) {
-          const addr = (byte >> 1).toString(16).toUpperCase().padStart(2, "0");
+          const addr = HEX_BYTE[(byte >> 1) & 0x7f];
           const rw = byte & 1 ? "R" : "W";
-          out.push({ t0: byteStart, t1: ev.t, label: `0x${addr} ${rw}${ack ? "" : " NACK"}`, kind: ack ? "addr" : "nack" });
+          out.push({ t0: byteStart, t1: evT, label: `${addr} ${rw}${ack ? "" : " NACK"}`, kind: ack ? "addr" : "nack" });
           expectAddr = false;
         } else {
-          out.push({ t0: byteStart, t1: ev.t, label: `0x${byte.toString(16).toUpperCase().padStart(2, "0")}${ack ? "" : "!"}`, kind: ack ? "data" : "nack" });
+          out.push({ t0: byteStart, t1: evT, label: `${HEX_BYTE[byte & 0xff]}${ack ? "" : "!"}`, kind: ack ? "data" : "nack" });
         }
         bits = 0;
         byte = 0;
@@ -101,18 +140,28 @@ export function decodeSpi(clk: LogicTrace, data: LogicTrace, cs: LogicTrace | nu
   let bits = 0;
   let byte = 0;
   let byteStart = tStart;
-  let prevClk = levelAt(clk, tStart);
-  let prevCs = cs ? levelAt(cs, tStart) : 0;
+  const clkT = clk.t;
+  const clkV = clk.v;
+  const dataT = data.t;
+  const dataV = data.v;
+  const csT = cs?.t;
+  const csV = cs?.v;
 
-  for (let i = 0; i < clk.t.length; i++) {
-    const t = clk.t[i];
-    if (t < tStart) {
-      prevClk = clk.v[i];
-      continue;
-    }
+  let i = lowerBound(clkT, tStart);
+  let prevClk = i > 0 ? clkV[i - 1] : levelAt(clk, tStart);
+  let dataIdx = upperBound(dataT, tStart);
+  let csIdx = csT ? upperBound(csT, tStart) : 0;
+  let prevCs = csV ? (csIdx > 0 ? csV[csIdx - 1] : 1) : 0;
+
+  for (; i < clkT.length; i++) {
+    const t = clkT[i];
     if (t > tEnd) break;
-    const v = clk.v[i];
-    const csNow = cs ? levelAt(cs, t) : 0;
+    const v = clkV[i];
+    let csNow = 0;
+    if (csT && csV) {
+      while (csIdx < csT.length && csT[csIdx] <= t) csIdx++;
+      csNow = csIdx > 0 ? csV[csIdx - 1] : 1;
+    }
     if (csNow !== 0) {
       bits = 0;
       byte = 0;
@@ -126,8 +175,10 @@ export function decodeSpi(clk: LogicTrace, data: LogicTrace, cs: LogicTrace | nu
     }
     prevCs = csNow;
     if (prevClk !== sampleOn && v === sampleOn) {
+      while (dataIdx < dataT.length && dataT[dataIdx] <= t) dataIdx++;
+      const dBit = dataIdx > 0 ? dataV[dataIdx - 1] : 1;
       if (bits === 0) byteStart = t;
-      byte = (byte << 1) | (levelAt(data, t) ? 1 : 0);
+      byte = (byte << 1) | (dBit ? 1 : 0);
       if (++bits === 8) {
         out.push({ t0: byteStart, t1: t, label: fmtByte(byte), kind: "data" });
         bits = 0;
@@ -143,22 +194,30 @@ export function decodeSpi(clk: LogicTrace, data: LogicTrace, cs: LogicTrace | nu
 export function decodeUart(line: LogicTrace, tStart: number, tEnd: number, baud = 115200): DecodedFrame[] {
   const out: DecodedFrame[] = [];
   const bitTime = 1 / Math.max(300, baud);
-  let i = 0;
-  while (i < line.t.length && line.t[i] < tStart) i++;
+  const lineT = line.t;
+  const lineV = line.v;
+  let i = lowerBound(lineT, tStart);
+  let sampleIdx = i;
   let nextAllowed = tStart;
 
-  for (; i < line.t.length; i++) {
-    const t = line.t[i];
+  for (; i < lineT.length; i++) {
+    const t = lineT[i];
     if (t > tEnd) break;
     if (t < nextAllowed) continue;
-    const prev = i > 0 ? line.v[i - 1] : 1;
+    const prev = i > 0 ? lineV[i - 1] : 1;
     // Start bit: falling edge 1 -> 0
-    if (prev === 1 && line.v[i] === 0) {
+    if (prev === 1 && lineV[i] === 0) {
+      if (sampleIdx < i) sampleIdx = i;
       let byte = 0;
       for (let b = 0; b < 8; b++) {
-        if (levelAt(line, t + bitTime * (b + 1.5)) === 1) byte |= 1 << b;
+        const sampleT = t + bitTime * (b + 1.5);
+        while (sampleIdx < lineT.length && lineT[sampleIdx] <= sampleT) sampleIdx++;
+        const lv = sampleIdx > 0 ? lineV[sampleIdx - 1] : 1;
+        if (lv === 1) byte |= 1 << b;
       }
-      const stop = levelAt(line, t + bitTime * 9.5);
+      const stopT = t + bitTime * 9.5;
+      while (sampleIdx < lineT.length && lineT[sampleIdx] <= stopT) sampleIdx++;
+      const stop = sampleIdx > 0 ? lineV[sampleIdx - 1] : 1;
       const tEndFrame = t + bitTime * 10;
       out.push({
         t0: t,

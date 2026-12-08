@@ -8,9 +8,11 @@ import { parseProblems, TARGETS, type LibraryInfo, type Problem } from "./avr/bu
 import { readLibrary } from "./avr/pack.ts";
 import { shelf } from "./avr/shelf.ts";
 import { editorState, makeEditor, reindent, setEditorActiveLine, setEditorBreakpoints, type EditorState, type EditorView } from "./code-editor.ts";
-import { BLINK, buildFileTree, DIAGRAM_FILE, folderProblem, isFileVisibleForMode, MAIN, nameProblem, normalizePath, README_FILE, starterSketch, type FileTreeNode, type SourceFile } from "./files.ts";
+import { BLINK, buildFileTree, DIAGRAM_FILE, folderProblem, isFileVisibleForMode, MAIN, nameProblem, normalizePath, README_FILE, SCENE_FILE, starterSketch, type FileTreeNode, type SourceFile } from "./files.ts";
 import { exportTargetsForBoard, frameworksForBoard, type ExportTarget } from "./frameworks.ts";
 import { exportProjectZip } from "./project-zip.ts";
+import { resolveCircuitPins } from "./lsp/circuit.ts";
+import type { LspHeaderSource } from "./lsp/types.ts";
 import { confirmDialog, noticeDialog, promptDialog } from "./prompt-dialog.ts";
 import type { Store } from "./store.ts";
 import { LibraryClient, wanted } from "./libraries/client.ts";
@@ -108,6 +110,8 @@ export class SketchPanel {
   onBreakpointsChange: (boardId: string, entries: { file: string; line: number }[]) => void = () => {};
   onGetExportContext: (() => { projectName?: string; boardName?: string; circuitJson?: Record<string, unknown> | null }) | null = null;
   onApplyDiagramJson: ((raw: Record<string, unknown>) => boolean) | null = null;
+  onGetSceneTsx: (() => string) | null = null;
+  onApplySceneTsx: ((code: string) => { ok: boolean; error: string } | void) | null = null;
   onSelectBoard: ((boardId: string) => void) | null = null;
   private workspaceBoards: WorkspaceBoard[] = [];
   private readonly store: Store;
@@ -151,6 +155,9 @@ export class SketchPanel {
   private viewingDiagram = false;
   private diagramTimer: ReturnType<typeof setTimeout> | undefined;
   private diagramApplying = false;
+  private viewingScene = false;
+  private sceneTimer: ReturnType<typeof setTimeout> | undefined;
+  private sceneApplying = false;
   private readonly explorerTree = h("div", { className: "exp-tree", role: "tree", "aria-label": "Project files" });
   private readonly explorerLibs = h("div", { className: "exp-libs" });
   private readonly explorerEl = h("aside", { className: "explorer", "aria-label": "Explorer" });
@@ -178,6 +185,8 @@ export class SketchPanel {
   private readonly pyFile = h("input", { type: "file", accept: ".py", hidden: true, onchange: () => void this.addPythonLibrary() });
   private offered: LibraryInfo[] = [];
   private own: LibraryInfo[] = [];
+  private cachedLibRef: LibraryInfo[] | null = null;
+  private cachedLibHeaders: LspHeaderSource[] = [];
   private pyOwn: InstalledPythonLib[] = [];
   private readonly index = new LibraryClient();
   private readonly pyIndex = new MicroPythonLibraryClient();
@@ -288,7 +297,7 @@ export class SketchPanel {
   }
 
   private saveActiveViewState(): void {
-    if (!this.tabs.length || this.viewingDiagram) return;
+    if (!this.tabs.length || this.viewingDiagram || this.viewingScene) return;
     const active = this.tabs[this.current];
     if (active) active.state = this.view.state;
     const prev = this.sessions.get(this.sessionKey(this.boardId, this.storageKey));
@@ -313,6 +322,7 @@ export class SketchPanel {
 
     this.saveActiveViewState();
     this.viewingDiagram = false;
+    this.viewingScene = false;
     this.selectedFolder = "";
     this.board = board;
     this.storageKey = storageKey;
@@ -513,6 +523,23 @@ export class SketchPanel {
     return this.store.files(storageKey) ?? [{ name: MAIN, text: starterSketch(board) }];
   }
 
+  /** Decode installed third-party Arduino library `.h`/`.hpp` files once per library change for LSP indexing. */
+  private libraryHeaderSources(): LspHeaderSource[] {
+    if (this.cachedLibRef === this.own) return this.cachedLibHeaders;
+    this.cachedLibRef = this.own;
+    const dec = new TextDecoder("utf-8", { fatal: false });
+    const out: LspHeaderSource[] = [];
+    for (const lib of this.own) {
+      if (!lib.files) continue;
+      for (const [path, bytes] of Object.entries(lib.files)) {
+        if (!/\.h(pp)?$/i.test(path) || bytes.byteLength > 96_000) continue;
+        out.push({ name: `${lib.name}/${path}`, text: dec.decode(bytes) });
+      }
+    }
+    this.cachedLibHeaders = out;
+    return out;
+  }
+
   private fresh(f: SourceFile, boardId = this.boardId, storageKey = this.storageKey): EditorState {
     const low = f.name.toLowerCase();
     const isNonCode = isLibrariesFile(low) || low.endsWith(".md") || low.endsWith(".json");
@@ -525,6 +552,10 @@ export class SketchPanel {
           : low.endsWith(".json")
             ? "json"
             : "cpp";
+    const availableHeaders = () => [...new Set([
+      ...this.tabs.map((x) => x.name).filter((n) => /\.h(pp)?$/i.test(n)),
+      ...[...this.own, ...(this.avrBoard ? this.offered : [])].flatMap((l) => l.headers),
+    ])];
     return editorState(f.text, {
       language, label: `Sketch, ${f.name}`,
       onChange: (text) => {
@@ -536,7 +567,33 @@ export class SketchPanel {
       },
       onToggleBreakpoint: isNonCode ? undefined : (line) => this.toggleBreakpoint(this.tabs[this.current]?.name ?? f.name, line),
       keys: [{ key: "Mod-Enter", run: () => (this.onCompileRequest ? this.onCompileRequest() : void this.compile(), true) }],
-      headers: () => [...new Set([...this.tabs.map((x) => x.name).filter((n) => /\.h(pp)?$/.test(n)), ...[...this.own, ...(this.avrBoard ? this.offered : [])].flatMap((l) => l.headers)])],
+      headers: availableHeaders,
+      lsp: language === "cpp" || language === "py"
+        ? {
+            getContext: (activeDocText) => {
+              const s = this.sessions.get(this.sessionKey(boardId, storageKey));
+              const tabs = s?.tabs ?? this.tabs;
+              const activeName = tabs[this.current]?.name ?? f.name;
+              return {
+                language,
+                activeFile: activeName,
+                files: tabs.map((tab) => ({ name: tab.name, text: tab.name === activeName ? activeDocText : tab.text })),
+                board: this.board,
+                circuitPins: resolveCircuitPins(this.store.project, boardId, language),
+                availableHeaders: availableHeaders(),
+                libraryHeaders: language === "cpp" ? this.libraryHeaderSources() : undefined,
+              };
+            },
+            onGotoDefinition: (loc) => {
+              const idx = this.tabs.findIndex((tab) => tab.name === loc.file);
+              if (idx < 0) return;
+              this.show(idx);
+              const pos = Math.min(this.view.state.doc.length, Math.max(0, loc.offset));
+              this.view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+              this.view.focus();
+            },
+          }
+        : undefined,
     });
   }
 
@@ -571,7 +628,7 @@ export class SketchPanel {
   }
 
   private syncEditorDebug(): void {
-    if (this.viewingDiagram) return;
+    if (this.viewingDiagram || this.viewingScene) return;
     const tab = this.tabs[this.current];
     if (!tab) return;
     const lines = [...(this.boardBps().get(tab.name) ?? [])];
@@ -607,10 +664,11 @@ export class SketchPanel {
   }
 
   private show(i: number): void {
-    if (!this.viewingDiagram && this.tabs[this.current]) {
+    if (!this.viewingDiagram && !this.viewingScene && this.tabs[this.current]) {
       this.tabs[this.current].state = this.view.state;
     }
     this.viewingDiagram = false;
+    this.viewingScene = false;
     this.current = i;
     const s = this.sessions.get(this.sessionKey(this.boardId, this.storageKey));
     if (s) {
@@ -655,10 +713,11 @@ export class SketchPanel {
 
   /** Open the live `diagram.lioslab.json` circuit file inside the editor. */
   private openDiagramJson(): void {
-    if (!this.viewingDiagram && this.tabs[this.current]) {
+    if (!this.viewingDiagram && !this.viewingScene && this.tabs[this.current]) {
       this.tabs[this.current].state = this.view.state;
     }
     this.viewingDiagram = true;
+    this.viewingScene = false;
     const text = `${JSON.stringify(this.store.project, null, 2)}\n`;
     this.view.setState(editorState(text, {
       language: "json",
@@ -699,6 +758,69 @@ export class SketchPanel {
       this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: next } });
     } finally {
       this.diagramApplying = false;
+    }
+  }
+
+  /** Open the live `scene.tsx` 3D simulation file inside the CodeMirror editor with hot-reload. */
+  openSceneTsx(): void {
+    if (!this.viewingDiagram && !this.viewingScene && this.tabs[this.current]) {
+      this.tabs[this.current].state = this.view.state;
+    }
+    this.viewingDiagram = false;
+    this.viewingScene = true;
+    const text = this.onGetSceneTsx?.() ?? "";
+    const applyNow = (src: string) => {
+      if (this.sceneApplying) return;
+      this.sceneApplying = true;
+      try {
+        const res = this.onApplySceneTsx?.(src);
+        if (res && !res.ok) this.said.textContent = `TSX error: ${res.error}`;
+        else this.said.textContent = "3D scene hot-reloaded from scene.tsx.";
+      } finally {
+        this.sceneApplying = false;
+      }
+    };
+    this.view.setState(editorState(text, {
+      language: "tsx",
+      label: `3D Scene, ${SCENE_FILE}`,
+      onChange: (next) => {
+        if (this.sceneApplying) return;
+        clearTimeout(this.sceneTimer);
+        this.sceneTimer = setTimeout(() => applyNow(next), 320);
+      },
+      keys: [
+        {
+          key: "Mod-Enter",
+          run: (v) => {
+            clearTimeout(this.sceneTimer);
+            applyNow(v.state.doc.toString());
+            return true;
+          },
+        },
+        {
+          key: "Mod-s",
+          run: (v) => {
+            clearTimeout(this.sceneTimer);
+            applyNow(v.state.doc.toString());
+            return true;
+          },
+        },
+      ],
+    }));
+    this.drawTabs();
+    this.view.focus();
+  }
+
+  /** Keep `scene.tsx` in sync when a 3D template or Auto-Build updates the scene externally. */
+  refreshSceneView(): void {
+    if (!this.viewingScene || this.sceneApplying) return;
+    const next = this.onGetSceneTsx?.() ?? "";
+    if (this.view.state.doc.toString() === next) return;
+    this.sceneApplying = true;
+    try {
+      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: next } });
+    } finally {
+      this.sceneApplying = false;
     }
   }
 
@@ -748,13 +870,14 @@ export class SketchPanel {
     if (low.endsWith(".h") || low.endsWith(".hpp")) return { label: "H", cls: "hdr" };
     if (low.endsWith(".cpp") || low.endsWith(".c") || low.endsWith(".s")) return { label: "C++", cls: "cpp" };
     if (low.endsWith(".md")) return { label: "MD", cls: "md" };
+    if (low.endsWith(".tsx")) return { label: "TSX", cls: "tsx" };
     if (low.endsWith(".json")) return { label: "JSON", cls: "json" };
     return { label: "TXT", cls: "txt" };
   }
 
   private drawTabs(): void {
-    const activeName = this.viewingDiagram ? DIAGRAM_FILE : (this.tabs[this.current]?.name ?? "");
-    const activeBoard = this.workspaceBoards.length > 1 && !this.viewingDiagram
+    const activeName = this.viewingDiagram ? DIAGRAM_FILE : this.viewingScene ? SCENE_FILE : (this.tabs[this.current]?.name ?? "");
+    const activeBoard = this.workspaceBoards.length > 1 && !this.viewingDiagram && !this.viewingScene
       ? this.workspaceBoards.find((b) => b.boardId === this.boardId)
       : undefined;
     this.activeBoardDot.hidden = !activeBoard;
@@ -787,7 +910,10 @@ export class SketchPanel {
     }
     if (!hasLibraries) visibleEntries.push({ name: LIBRARIES_FILE, index: -1 });
     if (!hasReadme) visibleEntries.push({ name: README_FILE, index: -2 });
-    if (!wb) visibleEntries.push({ name: DIAGRAM_FILE, index: -3 });
+    if (!wb) {
+      visibleEntries.push({ name: SCENE_FILE, index: -4 });
+      visibleEntries.push({ name: DIAGRAM_FILE, index: -3 });
+    }
 
     const pyCount = tabs.filter((tab) => tab.name.endsWith(".py")).length;
     const tree = buildFileTree(visibleEntries, [...emptyFolders]);
@@ -840,7 +966,9 @@ export class SketchPanel {
           const tab = isVirtual ? null : tabs[node.index];
           const active = node.index === -3
             ? this.viewingDiagram
-            : (isActiveBoard && !this.viewingDiagram && !isVirtual && node.index === this.current);
+            : node.index === -4
+            ? this.viewingScene
+            : (isActiveBoard && !this.viewingDiagram && !this.viewingScene && !isVirtual && node.index === this.current);
           const hasErr = tab?.problems.some((p) => p.severity === "error");
           const badge = this.fileBadge(node.name);
           const isEntry =
@@ -851,6 +979,10 @@ export class SketchPanel {
               this.openDiagramJson();
               return;
             }
+            if (node.index === -4) {
+              this.openSceneTsx();
+              return;
+            }
             ensureBoardActive();
             if (node.index === -1) this.openLibrariesTxt();
             else if (node.index === -2) this.openReadmeMd();
@@ -858,7 +990,7 @@ export class SketchPanel {
           };
           const fileBtn = h("button", {
             type: "button",
-            className: `exp-row exp-file${active ? " active" : ""}${isVirtual && node.index !== -3 ? " virtual" : ""}`,
+            className: `exp-row exp-file${active ? " active" : ""}${isVirtual && node.index !== -3 && node.index !== -4 ? " virtual" : ""}`,
             style: `padding-left:${10 + depth * 12}px`,
             title: node.path,
             onclick: onClickFile,
@@ -960,7 +1092,19 @@ export class SketchPanel {
       }
     }
 
-    // Shared circuit diagram at workspace root below all board folders.
+    // Shared 3D scene & circuit diagram at workspace root below all board folders.
+    const sceneBtn = h("button", {
+      type: "button",
+      className: `exp-row exp-file${this.viewingScene ? " active" : ""}`,
+      style: "padding-left:10px",
+      title: SCENE_FILE,
+      onclick: () => this.openSceneTsx(),
+    },
+      h("span", { className: "exp-badge tsx" }, "TSX"),
+      h("span", { className: "exp-name" }, SCENE_FILE),
+    );
+    out.push(h("div", { className: "exp-item exp-root-shared" }, sceneBtn));
+
     const diagBtn = h("button", {
       type: "button",
       className: `exp-row exp-file${this.viewingDiagram ? " active" : ""}`,
@@ -971,7 +1115,7 @@ export class SketchPanel {
       h("span", { className: "exp-badge json" }, "JSON"),
       h("span", { className: "exp-name" }, DIAGRAM_FILE),
     );
-    out.push(h("div", { className: "exp-item exp-root-shared" }, diagBtn));
+    out.push(h("div", { className: "exp-item" }, diagBtn));
 
     this.explorerTree.replaceChildren(...out);
   }
@@ -1558,7 +1702,7 @@ export class SketchPanel {
 
   /** Underline the problems of the file that is shown. */
   private mark(): void {
-    if (this.viewingDiagram || !this.tabs[this.current]) return;
+    if (this.viewingDiagram || this.viewingScene || !this.tabs[this.current]) return;
     const list = this.tabs[this.current].problems.map((p): Diagnostic => {
       const from = this.at(p.line, p.column);
       const word = this.view.state.wordAt(from);
@@ -1709,7 +1853,7 @@ export class SketchPanel {
   }
 
   private include(l: LibraryInfo): void {
-    if (this.viewingDiagram || !/\.(?:ino|c|cpp|h|hpp)$/i.test(this.tabs[this.current]?.name ?? "")) {
+    if (this.viewingDiagram || this.viewingScene || !/\.(?:ino|c|cpp|h|hpp)$/i.test(this.tabs[this.current]?.name ?? "")) {
       const targetIdx = this.tabs.findIndex((f) => f.name.endsWith(".ino"));
       if (targetIdx >= 0) this.show(targetIdx);
     }
@@ -1821,7 +1965,7 @@ export class SketchPanel {
   }
 
   private importPython(line: string, pkg?: InstalledPythonLib): void {
-    if (this.viewingDiagram || !(this.tabs[this.current]?.name ?? "").endsWith(".py")) {
+    if (this.viewingDiagram || this.viewingScene || !(this.tabs[this.current]?.name ?? "").endsWith(".py")) {
       const targetIdx = this.tabs.findIndex((f) => f.name.endsWith(".py"));
       if (targetIdx >= 0) this.show(targetIdx);
     }

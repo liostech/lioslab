@@ -308,6 +308,10 @@ impl EspXtensa {
         self.sys.iptr = [core::ptr::null(); 2];
     }
 
+    pub fn set_cam_frame(&mut self, data: &'static [u8], len: usize, fmt: u32) {
+        self.sys.set_cam_frame(data, len, fmt);
+    }
+
     fn restart(&mut self, cause: u32) {
         let now = self.cpu[0].cycles.max(self.cpu[1].cycles);
         for c in &mut self.cpu {

@@ -477,7 +477,8 @@ export const basic: PartDef[] = [
       part.onFrame((us) => {
         speed += (r.average() * 6 - speed) * Math.min(1, us / 1e5);
         angle = (angle + (speed * us) / 1e5) % 360;
-        part.show("rotor", "transform", `rotate(${Math.round(angle)} 25 22)`);
+        const deg = Math.round(angle / 6) * 6;
+        part.show("rotor", "transform", `rotate(${deg} 25 22)`);
         // Turns a second, + one way and − the other; it speeds up and slows down by itself.
         part.state("speed", Math.round((speed * 10) / 360 * 100) / 100);
       });

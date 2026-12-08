@@ -202,6 +202,7 @@ test("rejects invalid payloads and missing IDs", async () => {
     "https://lab.liostech.id",
   );
   assert.equal(missing?.status, 404);
+  assert.equal(missing?.headers.get("x-content-type-options"), "nosniff");
 });
 
 test("injectShareMetaHtml escapes HTML and replaces title & OpenGraph tags", async () => {

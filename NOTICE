@@ -30,6 +30,8 @@ apps/web/public/avr and apps/web/src/avr/tools: the AVR compiler
 
 The page's text editor is CodeMirror 6 (MIT), https://codemirror.net
 
+3D robot simulation and URDF viewport rendering use Three.js (MIT), https://threejs.org
+
 UI templating uses lit-html (BSD-3-Clause, Copyright Google LLC), https://lit.dev
 
 unkernel (https://github.com/pithings/unkernel, an npm dependency) is MIT; the Linux

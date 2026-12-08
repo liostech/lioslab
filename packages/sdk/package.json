@@ -5,6 +5,22 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./engine": "./src/engine.ts"
+    "./engine": "./src/engine.ts",
+    "./circuit": "./src/circuit.ts",
+    "./bench": "./src/bench.ts",
+    "./boards": "./src/boards.ts",
+    "./parts": "./src/parts.ts",
+    "./robot": "./src/robot.ts",
+    "./robot-tsx": "./src/robot-tsx.ts",
+    "./robot-world": "./src/robot-world.ts",
+    "./robot-challenge": "./src/robot-challenge.ts",
+    "./share": "./src/share.ts",
+    "./wire-route": "./src/wire-route.ts",
+    "./protocol-decode": "./src/protocol-decode.ts",
+    "./vcd": "./src/vcd.ts",
+    "./dwarf": "./src/dwarf.ts",
+    "./micropython": "./src/micropython.ts",
+    "./cluster": "./src/cluster.ts",
+    "./deploy": "./src/deploy/index.ts"
   }
 }

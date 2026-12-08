@@ -157,6 +157,16 @@ const PARTS: Record<string, Record<string, string>> = {
   "lora-sx1278": { VCC: V33, NSS: "SPI chip select: low while the board talks to the radio.", DIO0: "Interrupt: rises on TxDone or RxDone." },
   nrf24l01: { VCC: V33, CE: "Chip enable: high activates RX or TX mode.", CSN: "SPI chip select: low while the board talks to the radio.", IRQ: "Interrupt: low on RX_DR, TX_DS, or MAX_RT." },
   mcp2515: { VCC: V5, SI: "SPI data from the board (MOSI).", SO: "SPI data to the board (MISO).", INT: "Interrupt: low when a CAN frame arrives.", CANH: "CAN bus differential high line.", CANL: "CAN bus differential low line." },
+  "ov2640-module": {
+    "3V3": V33,
+    SIOC: "SCCB (I²C) clock.",
+    SIOD: "SCCB (I²C) data (0x30).",
+    VSYNC: "Vertical frame sync pulse.",
+    HREF: "Horizontal line valid pulse.",
+    PCLK: "Pixel output clock.",
+    XCLK: "External camera clock input (20 MHz).",
+    ...each("D", 0, 7, (n) => `Parallel DVP data bit ${n}.`),
+  },
 };
 
 /** What a pin of a built-in part is for. */
