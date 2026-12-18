@@ -22,6 +22,10 @@ const RSN: [u8; 22] = [48, 20, 1, 0, 0, 0x0F, 0xAC, 4, 1, 0, 0, 0x0F, 0xAC, 4, 1
 const EAPOL: [u8; 2] = [0x88, 0x8E];
 /// A frame of this type from the host sends its receiver away.
 const KICK: [u8; 2] = [0x88, 0x8F];
+/// EtherType tag used on `PORT_ESPNOW` envelopes (`[da(6), sa(6), 0x88, 0xFA, action_body...]`).
+pub const ESPNOW_TYPE: [u8; 2] = [0x88, 0xFA];
+/// Espressif OUI carried in ESP-NOW vendor-specific 802.11 Action frames.
+const ESPRESSIF_OUI: [u8; 3] = [0x18, 0xFE, 0x34];
 const CLIENT: [u8; 6] = [0x02, 0x4C, 0x49, 0x4F, 0x00, 0x03];
 const BROADCAST: [u8; 6] = [0xFF; 6];
 /// 100 time units of 1024 microseconds.
@@ -33,6 +37,8 @@ const POLL_US: u64 = 1000;
 pub const PORT_STA: u32 = 0;
 /// The chip is an access point itself.
 pub const PORT_AP: u32 = 1;
+/// Connectionless peer-to-peer ESP-NOW (802.11 Vendor-Specific Action frames).
+pub const PORT_ESPNOW: u32 = 3;
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -194,7 +200,8 @@ impl Air {
         }
         if now_us >= self.next_poll {
             self.next_poll = now_us + POLL_US;
-            while self.count < SLOTS && (self.sta.is_some() || self.join == Join::Yes) {
+            // Poll even when unassociated so connectionless ESP-NOW frames can be delivered in STA/AP mode.
+            while self.count < SLOTS {
                 let mut eth = [0u8; FRAME_MAX];
                 let r = (host.net)(NET_RECV, 0, eth.as_mut_ptr(), 1514);
                 let (len, port) = ((r & 0xFFFF) as usize, r >> 16);
@@ -235,6 +242,18 @@ impl Air {
     fn from_host(&mut self, port: u32, eth: &[u8], host: &Host) {
         let (da, sa) = (mac(eth, 0), mac(eth, 6));
         let kind = [eth[12], eth[13]];
+        if port == PORT_ESPNOW {
+            if kind != ESPNOW_TYPE || eth.len() <= 14 {
+                return;
+            }
+            let action = &eth[14..];
+            let rx_port = if self.ap != [0; 6] && da == self.ap { PORT_AP } else { PORT_STA };
+            self.push(rx_port, |o, seq| {
+                o.head(0x00D0, &da, &sa, &BROADCAST, seq);
+                o.put(action);
+            });
+            return;
+        }
         if kind == KICK {
             let bssid = self.bssid();
             self.push(PORT_STA, |o, seq| {
@@ -383,6 +402,31 @@ impl Air {
                 eth[12..n].copy_from_slice(payload);
                 (host.net)(NET_SEND, port, eth.as_mut_ptr(), n as u32);
             }
+            // IEEE 802.11 Management Action / Action No Ack (ESP-NOW vendor-specific frames).
+            0xD0 | 0xE0 => {
+                let secure = fc & 0x4000 != 0;
+                let action = if secure {
+                    if body.len() <= 16 {
+                        return;
+                    }
+                    &body[8..body.len() - 8]
+                } else {
+                    body
+                };
+                if action.len() < 14 || action[0] != 0x7F || action[1..4] != ESPRESSIF_OUI {
+                    return;
+                }
+                let n = 14 + action.len();
+                if n > 1514 {
+                    return;
+                }
+                let mut eth = [0u8; FRAME_MAX];
+                eth[..6].copy_from_slice(&a1);
+                eth[6..12].copy_from_slice(&a2);
+                eth[12..14].copy_from_slice(&ESPNOW_TYPE);
+                eth[14..n].copy_from_slice(action);
+                (host.net)(NET_SEND, PORT_ESPNOW, eth.as_mut_ptr(), n as u32);
+            }
             _ => {}
         }
     }
@@ -437,5 +481,99 @@ impl Air {
                 o.put(&RSN);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    static mut TX_BUF: [u8; FRAME_MAX] = [0; FRAME_MAX];
+    static TX_LEN: AtomicUsize = AtomicUsize::new(0);
+    static TX_PORT: AtomicUsize = AtomicUsize::new(0);
+    static mut RX_BUF: [u8; FRAME_MAX] = [0; FRAME_MAX];
+    static RX_LEN: AtomicUsize = AtomicUsize::new(0);
+
+    fn mock_net(op: u32, port: u32, ptr: *mut u8, len: u32) -> u32 {
+        match op {
+            NET_SEND => {
+                let n = (len as usize).min(FRAME_MAX);
+                unsafe {
+                    core::ptr::copy_nonoverlapping(ptr, core::ptr::addr_of_mut!(TX_BUF) as *mut u8, n);
+                }
+                TX_PORT.store(port as usize, Ordering::SeqCst);
+                TX_LEN.store(n, Ordering::SeqCst);
+                0
+            }
+            NET_RECV => {
+                let n = RX_LEN.swap(0, Ordering::SeqCst);
+                if n == 0 {
+                    return 0;
+                }
+                let take = n.min(len as usize);
+                unsafe {
+                    core::ptr::copy_nonoverlapping(core::ptr::addr_of!(RX_BUF) as *const u8, ptr, take);
+                }
+                (take as u32) | (PORT_ESPNOW << 16)
+            }
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn espnow_tx_and_rx_work_without_ap_association() {
+        let mut air = Air::new();
+        let mut host = Host::NONE;
+        host.net = mock_net;
+
+        // Build an IEEE 802.11 Vendor-Specific Action Frame (ESP-NOW broadcast "hi")
+        let mut frame = [0u8; 64];
+        frame[0..2].copy_from_slice(&0x00D0u16.to_le_bytes()); // Action frame
+        frame[4..10].copy_from_slice(&BROADCAST);
+        frame[10..16].copy_from_slice(&[0x24, 0x0A, 0xC4, 0x00, 0x01, 0x10]);
+        frame[16..22].copy_from_slice(&BROADCAST);
+        let action: &[u8] = &[
+            0x7F, 0x18, 0xFE, 0x34, // Vendor-Specific Action + Espressif OUI
+            0x01, 0x02, 0x03, 0x04, // Random value
+            0xDD, 0x07, 0x18, 0xFE, 0x34, 0x04, 0x01, b'h', b'i', // ESP-NOW IE v1 + "hi"
+        ];
+        frame[24..24 + action.len()].copy_from_slice(action);
+
+        TX_LEN.store(0, Ordering::SeqCst);
+        air.sent(&frame[..24 + action.len()], 5_000, &host);
+
+        assert_eq!(TX_PORT.load(Ordering::SeqCst) as u32, PORT_ESPNOW);
+        let tx_len = TX_LEN.load(Ordering::SeqCst);
+        assert_eq!(tx_len, 14 + action.len());
+        let tx_copy = unsafe { TX_BUF[..tx_len].to_vec() };
+        assert_eq!(&tx_copy[0..6], &BROADCAST);
+        assert_eq!(&tx_copy[12..14], &ESPNOW_TYPE);
+        assert_eq!(&tx_copy[14..], action);
+
+        // Now inject an ESP-NOW packet from a virtual peer while unassociated
+        let mut rx_env = [0u8; 64];
+        rx_env[0..6].copy_from_slice(&[0x24, 0x0A, 0xC4, 0x00, 0x01, 0x10]);
+        rx_env[6..12].copy_from_slice(&[0x02, 0x4C, 0x49, 0x4F, 0x00, 0xE0]);
+        rx_env[12..14].copy_from_slice(&ESPNOW_TYPE);
+        rx_env[14..14 + action.len()].copy_from_slice(action);
+        unsafe {
+            RX_BUF[..14 + action.len()].copy_from_slice(&rx_env[..14 + action.len()]);
+        }
+        RX_LEN.store(14 + action.len(), Ordering::SeqCst);
+
+        // Drain initial beacon first so RX queue has our injected Action frame
+        air.poll(10_000, &host);
+        let mut saw_action = false;
+        while let Some((port, f)) = air.front() {
+            if f.len() >= 24 && u16::from_le_bytes([f[0], f[1]]) == 0x00D0 {
+                assert_eq!(port, PORT_STA);
+                assert_eq!(&f[10..16], &[0x02, 0x4C, 0x49, 0x4F, 0x00, 0xE0]);
+                assert_eq!(&f[24..], action);
+                saw_action = true;
+            }
+            air.pop();
+        }
+        assert!(saw_action, "expected injected ESP-NOW 802.11 Action frame on RX queue");
     }
 }

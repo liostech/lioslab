@@ -385,6 +385,7 @@ async function handleBoardMsg(boardId: string, msg: ToWorker): Promise<void> {
       data: (conn, data) => postBoard(boardId, { t: "netin", what: "data", conn, data }, [data.buffer]),
       closed: (conn, failed) => postBoard(boardId, { t: "netin", what: failed ? "failed" : "closed", conn }),
     };
+    net.espnow = (from, to, data) => postBoard(boardId, { t: "espnow", from, to, data }, [from.buffer, to.buffer, data.buffer]);
     bt.changed = () => {
       node.btChanged = true;
       if (!node.running) {
@@ -530,6 +531,9 @@ async function handleBoardMsg(boardId: string, msg: ToWorker): Promise<void> {
       if (msg.what === "open") node.net.openInbound(msg.conn, msg.port ?? 80);
       else if (msg.what === "data") node.net.sendInbound(msg.conn, msg.data ?? new Uint8Array(0));
       else node.net.closeInbound(msg.conn, msg.what === "half");
+      break;
+    case "espnow":
+      node.net.sendEspNow(msg.from, msg.to, msg.data, Boolean(msg.raw));
       break;
     case "mem": {
       const bytes = node.engine.readMemory(msg.addr, Math.min(msg.length, 1 << 20));

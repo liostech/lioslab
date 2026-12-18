@@ -48,7 +48,8 @@ export type ToWorker =
   | { t: "btreply"; req: number; data?: Uint8Array; error?: string }
   | { t: "net"; what: "opened" | "closed" | "failed" | "data"; conn: number; data?: Uint8Array }
   | { t: "netid"; ip?: string; peers?: Record<string, string> }
-  | { t: "netin"; what: "open" | "data" | "half" | "close"; conn: number; port?: number; data?: Uint8Array };
+  | { t: "netin"; what: "open" | "data" | "half" | "close"; conn: number; port?: number; data?: Uint8Array }
+  | { t: "espnow"; from: Uint8Array; to: Uint8Array; data: Uint8Array; raw?: boolean };
 
 export interface Frame {
   t: "frame";
@@ -89,5 +90,6 @@ export type FromWorker =
   | { t: "net"; what: "data"; conn: number; data: Uint8Array }
   | { t: "net"; what: "half" | "close"; conn: number }
   | { t: "netin"; what: "opened" | "data" | "closed" | "failed"; conn: number; data?: Uint8Array }
+  | { t: "espnow"; from: Uint8Array; to: Uint8Array; data: Uint8Array }
   | { t: "netstatus"; status: NetStatus }
   | { t: "error"; id?: number; message: string };

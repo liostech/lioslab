@@ -96,6 +96,8 @@ export class Board {
   outside: NetOutside | null = null;
   /** Raw TCP replies from inbound virtual LAN connections opened into this board. */
   inbound: NetInbound | null = null;
+  /** Outbound connectionless ESP-NOW frames transmitted by this board. */
+  espnow: ((from: Uint8Array, to: Uint8Array, actionBody: Uint8Array) => void) | null = null;
 
   private readonly worker: Worker;
   private readonly handlers = new Map<string, Set<Handler<never>>>();
@@ -246,6 +248,9 @@ export class Board {
         if (msg.what === "opened") this.inbound?.opened(msg.conn);
         else if (msg.what === "data") this.inbound?.data(msg.conn, msg.data ?? new Uint8Array(0));
         else this.inbound?.closed(msg.conn, msg.what === "failed");
+        break;
+      case "espnow":
+        this.espnow?.(msg.from, msg.to, msg.data);
         break;
       case "error":
         if (msg.id !== undefined) this.settle(msg.id, undefined, msg.message);
@@ -444,6 +449,10 @@ export class Board {
   }
   netInboundClose(conn: number, half = false): void {
     this.send({ t: "netin", what: half ? "half" : "close", conn });
+  }
+  /** Deliver an ESP-NOW frame into this board's Wi-Fi MAC RX queue. */
+  sendEspNow(from: Uint8Array, to: Uint8Array, data: Uint8Array, raw = false): void {
+    this.send({ t: "espnow", from, to, data, raw });
   }
 
   get breakpoints(): number[] {

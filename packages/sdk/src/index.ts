@@ -13,7 +13,7 @@ export { bytesCard, blobCard, type Card } from "./card.ts";
 export { deployMethod, deployParts, deploySerial, deployUsb, type DeployMethod, type Port, type Usb } from "./deploy/index.ts";
 export { Bluetooth, type BtDevice, type BtStatus } from "./bt.ts";
 export { uuid, uuidText, Prop, type FoundService, type FoundChar } from "./gatt.ts";
-export { DEFAULT_WIFI, Net, parseIp4, ipText, type HttpReply, type NetInbound, type NetOutside, type NetStatus, type WifiSettings } from "./net.ts";
+export { DEFAULT_WIFI, Net, NetPort, buildEspNowActionBody, parseEspNowPayload, parseIp4, ipText, type HttpReply, type NetInbound, type NetOutside, type NetStatus, type WifiSettings } from "./net.ts";
 export {
   Cluster, VirtualLan, assignLanNodes, detectGpioRoutes, detectSpiRoutes, detectUartRoutes, projectForBoard, rewriteBenchUpdate,
   type ClusterEvents, type ClusterSummary, type ClusterSyncOptions, type GpioEndpoint, type GpioNet,

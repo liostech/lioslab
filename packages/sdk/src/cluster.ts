@@ -7,12 +7,12 @@ import { BOARDS, chipOf } from "./boards.ts";
 import type { BtStatus } from "./bt.ts";
 import type { IslandFromWorker, IslandToWorker } from "./island-worker.ts";
 import { Level, Mode, type StopCode } from "./layout.ts";
-import type { NetOutside, NetStatus } from "./net.ts";
+import { parseEspNowPayload, type NetOutside, type NetStatus } from "./net.ts";
 import { boardsOf, type BoardInstance, type Feed, type Project, type Wire } from "./parts.ts";
 
 export interface TrafficEvent {
   timeMs: number;
-  kind: "http" | "tcp" | "udp" | "uart" | "gpio" | "spi";
+  kind: "http" | "tcp" | "udp" | "uart" | "gpio" | "spi" | "espnow";
   from: string;
   to: string;
   summary: string;
@@ -692,6 +692,16 @@ export class VirtualLan {
         this.outMap.delete(`${back.fromId}:${back.outConn}`);
         this.boards.get(back.fromId)?.netClosed(back.outConn, failed);
       },
+    };
+
+    // Relay connectionless ESP-NOW 802.11 Action frames to all peer boards in this cluster.
+    board.espnow = (from, to, actionBody) => {
+      const payload = parseEspNowPayload(actionBody);
+      for (const [peerId, peer] of this.boards) {
+        if (peerId === boardId) continue;
+        this.emit("espnow", boardId, peerId, `ESP-NOW ${summarizePayload(payload)}`);
+        peer.sendEspNow(from, to, actionBody, true);
+      }
     };
   }
 }

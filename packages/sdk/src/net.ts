@@ -8,8 +8,47 @@
 import { Authenticator, Supplicant, masterKey } from "./wpa.ts";
 
 export const NetOp = { Send: 0, Recv: 1, Link: 2, Name: 3 } as const;
-/** The chip is a station of the virtual access point / an access point itself. */
-export const NetPort = { Station: 0, AccessPoint: 1, Wire: 2 } as const;
+/** The chip is a station of the virtual access point / an access point itself / ESP-NOW peer. */
+export const NetPort = { Station: 0, AccessPoint: 1, Wire: 2, EspNow: 3 } as const;
+
+const ESPNOW_ETHERTYPE = 0x88fa;
+const ESPRESSIF_OUI = [0x18, 0xfe, 0x34] as const;
+
+/** Build an IEEE 802.11 Espressif ESP-NOW Vendor-Specific Action Frame body for `payload` (<=250 bytes). */
+export function buildEspNowActionBody(payload: Uint8Array): Uint8Array {
+  const data = payload.length > 250 ? payload.subarray(0, 250) : payload;
+  const out = new Uint8Array(15 + data.length);
+  out[0] = 0x7f; // Category: Vendor-Specific Action
+  out.set(ESPRESSIF_OUI, 1);
+  // 4-byte random nonce
+  out[4] = 0x12;
+  out[5] = 0x34;
+  out[6] = 0x56;
+  out[7] = 0x78;
+  // Vendor-Specific Content IE
+  out[8] = 0xdd;
+  out[9] = 5 + data.length;
+  out.set(ESPRESSIF_OUI, 10);
+  out[13] = 0x04; // Type = ESP-NOW
+  out[14] = 0x01; // Version = 1
+  out.set(data, 15);
+  return out;
+}
+
+/** Extract the user payload from an IEEE 802.11 ESP-NOW Action Frame body. */
+export function parseEspNowPayload(actionBody: Uint8Array): Uint8Array {
+  if (actionBody.length >= 15 && actionBody[0] === 0x7f && actionBody[8] === 0xdd) {
+    const ieLen = actionBody[9];
+    if (ieLen >= 5 && 10 + ieLen <= actionBody.length) {
+      return actionBody.subarray(15, 10 + ieLen);
+    }
+  }
+  return actionBody;
+}
+
+function fmtMac(mac: Uint8Array): string {
+  return [...mac.subarray(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join(":");
+}
 
 /** The outside world, as far as the guest's TCP connections reach it. */
 export interface NetOutside {
@@ -607,6 +646,8 @@ export class Net {
   changed: (() => void) | null = null;
   wifi: WifiSettings = { ...DEFAULT_WIFI };
   ident = 1;
+  /** Called when the chip sends a connectionless ESP-NOW Vendor-Specific Action frame. */
+  espnow: ((from: Uint8Array, to: Uint8Array, actionBody: Uint8Array) => void) | null = null;
   isn = 1000;
   private readonly sta: Link;
   private readonly ap: Link;
@@ -655,6 +696,18 @@ export class Net {
   handle(op: number, port: number, buf: Uint8Array): number {
     const link = port === NetPort.AccessPoint ? this.ap : this.sta;
     if (op === NetOp.Send) {
+      if (port === NetPort.EspNow && buf.length > 14 && u16(buf, 12) === ESPNOW_ETHERTYPE) {
+        const to = buf.slice(0, 6);
+        const from = buf.slice(6, 12);
+        const actionBody = buf.slice(14);
+        const payload = parseEspNowPayload(actionBody);
+        const preview = [...payload.subarray(0, 24)]
+          .map((c) => (c >= 32 && c < 127 ? String.fromCharCode(c) : "."))
+          .join("");
+        this.say(`ESP-NOW TX -> ${fmtMac(to)} (${payload.length}B): ${preview}`);
+        this.espnow?.(from, to, actionBody);
+        return 0;
+      }
       link.receive(buf.slice());
     } else if (op === NetOp.Link) {
       for (const [id, f] of [...this.flows]) if (f.link === link) this.endFlow(id);
@@ -689,6 +742,22 @@ export class Net {
 
   queue(port: number, data: Uint8Array): void {
     this.frames.push({ port, data });
+  }
+
+  /**
+   * Deliver an ESP-NOW frame into the board's Wi-Fi MAC RX queue (works without AP association).
+   * If `rawActionBody` is false (default), `data` is wrapped in an ESP-NOW v1 Action Frame body.
+   */
+  sendEspNow(fromMac: Uint8Array, toMac: Uint8Array, data: Uint8Array, rawActionBody = false): void {
+    if (fromMac.length < 6 || toMac.length < 6) return;
+    const actionBody = rawActionBody ? data : buildEspNowActionBody(data);
+    if (14 + actionBody.length > 1514) return;
+    const env = new Uint8Array(14 + actionBody.length);
+    env.set(toMac.subarray(0, 6), 0);
+    env.set(fromMac.subarray(0, 6), 6);
+    put16(env, 12, ESPNOW_ETHERTYPE);
+    env.set(actionBody, 14);
+    this.queue(NetPort.EspNow, env);
   }
 
   // ---- names and time

@@ -92,6 +92,7 @@ net.inbound = {
   data: (conn, data) => post({ t: "netin", what: "data", conn, data }, [data.buffer]),
   closed: (conn, failed) => post({ t: "netin", what: failed ? "failed" : "closed", conn }),
 };
+net.espnow = (from, to, data) => post({ t: "espnow", from, to, data }, [from.buffer, to.buffer, data.buffer]);
 
 /** A device outside the emulation; the page has it. */
 function realDevice(d: RealDevice): BtDevice {
@@ -490,6 +491,9 @@ scope.onmessage = async (ev: MessageEvent<ToWorker>) => {
         if (msg.what === "open") net.openInbound(msg.conn, msg.port ?? 80);
         else if (msg.what === "data") net.sendInbound(msg.conn, msg.data ?? new Uint8Array(0));
         else net.closeInbound(msg.conn, msg.what === "half");
+        break;
+      case "espnow":
+        net.sendEspNow(msg.from, msg.to, msg.data, Boolean(msg.raw));
         break;
       case "mem": {
         const bytes = engine.readMemory(msg.addr, Math.min(msg.length, 1 << 20));

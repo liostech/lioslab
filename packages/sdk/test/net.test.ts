@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Net, NetOp, NetPort } from "../src/net.ts";
+import { Net, NetOp, NetPort, buildEspNowActionBody, parseEspNowPayload } from "../src/net.ts";
 
 const MAC = [2, 0, 0, 0, 0, 9];
 
@@ -166,4 +166,39 @@ test("openInbound sends TCP SYN, exchanges HTTP payload, and closes cleanly", as
   const reply = new TextDecoder().decode(Buffer.concat(chunks));
   assert.match(reply, /HTTP\/1\.1 200 OK/);
   assert.match(reply, /GET \/temp\?v=29\.5 HTTP\/1\.1/);
+});
+
+test("ESP-NOW TX and RX envelopes round-trip over NetPort.EspNow without AP association", () => {
+  const net = new Net();
+  const seen: { from: Uint8Array; to: Uint8Array; payload: Uint8Array }[] = [];
+  net.espnow = (from, to, actionBody) => {
+    seen.push({ from, to, payload: parseEspNowPayload(actionBody) });
+  };
+
+  // Board transmits an ESP-NOW broadcast frame
+  const fromMac = Uint8Array.from([0x24, 0x0a, 0xc4, 0x00, 0x01, 0x10]);
+  const bcast = Uint8Array.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+  const action = buildEspNowActionBody(new TextEncoder().encode("temp=27.5"));
+  const txEnv = new Uint8Array(14 + action.length);
+  txEnv.set(bcast, 0);
+  txEnv.set(fromMac, 6);
+  txEnv[12] = 0x88;
+  txEnv[13] = 0xfa;
+  txEnv.set(action, 14);
+  net.handle(NetOp.Send, NetPort.EspNow, txEnv);
+
+  assert.equal(seen.length, 1);
+  assert.equal(new TextDecoder().decode(seen[0].payload), "temp=27.5");
+  assert.ok(net.status().log.some((l) => l.includes("ESP-NOW TX") && l.includes("temp=27.5")));
+
+  // Host injects an ESP-NOW frame back into the board without AP link up
+  const peerMac = Uint8Array.from([0x02, 0x4c, 0x49, 0x4f, 0x00, 0xe0]);
+  net.sendEspNow(peerMac, fromMac, new TextEncoder().encode("ack=ok"));
+  const rxBuf = new Uint8Array(1514);
+  const res = net.handle(NetOp.Recv, 0, rxBuf);
+  const len = res & 0xffff;
+  const port = res >>> 16;
+  assert.equal(port, NetPort.EspNow);
+  assert.ok(len > 14);
+  assert.equal(new TextDecoder().decode(parseEspNowPayload(rxBuf.subarray(14, len))), "ack=ok");
 });
