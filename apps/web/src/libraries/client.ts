@@ -11,7 +11,7 @@ export const ARCHITECTURES: Record<string, string[]> = {
   uno: ["avr"], nano: ["avr"], mega: ["avr"], attiny85: ["avr"],
   esp32: ["esp32"], esp32cyd: ["esp32"], "m5stack-core": ["esp32"], esp32cam: ["esp32"],
   esp32c3: ["esp32"], esp32c3supermini: ["esp32"], "xiao-esp32c3": ["esp32"],
-  esp32s3: ["esp32"], "xiao-esp32s3": ["esp32"], "xiao-esp32s3-sense": ["esp32"], "nano-esp32": ["esp32"], "m5stack-cardputer": ["esp32"],
+  esp32s3: ["esp32"], esp32s3cyd: ["esp32"], "xiao-esp32s3": ["esp32"], "xiao-esp32s3-sense": ["esp32"], "nano-esp32": ["esp32"], "m5stack-cardputer": ["esp32"],
   esp32c6: ["esp32"], "xiao-esp32c6": ["esp32"], esp32h2: ["esp32"], esp32p4: ["esp32"],
   pico: ["rp2040", "mbed_rp2040"], picow: ["rp2040", "mbed_rp2040"], "xiao-rp2040": ["rp2040", "mbed_rp2040"],
   pico2: ["rp2040", "rp2350", "mbed_rp2040"], badger2350: ["rp2040", "rp2350"], "galactic-unicorn": ["rp2040", "rp2350"],

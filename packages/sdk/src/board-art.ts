@@ -318,6 +318,28 @@ export function esp32cydArt(): string {
   );
 }
 
+/** LCDWIKI 2.8" ESP32-S3 Display (ES3C28P / ES3N28P): ILI9341V SPI TFT + FT6336G I2C Touch + WS2812 RGB + I2S Audio + SD. */
+export function esp32s3cydArt(): string {
+  return (
+    `<rect x="0" y="0" width="340" height="200" rx="6" fill="#181c22" stroke="#3b4452" stroke-width="1.5"/>` +
+    // Four gold corner mounting holes
+    [[10, 10], [330, 10], [10, 190], [330, 190]]
+      .map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="5" fill="#c9a23f"/><circle cx="${cx}" cy="${cy}" r="3.1" fill="#12151a"/>`)
+      .join("") +
+    // USB-C receptacle on right edge
+    `<rect x="331" y="138" width="10" height="24" rx="2" fill="#b9bec4" stroke="#7d848b" stroke-width=".8"/>` +
+    // Silkscreen labels for fixed ES3C28P peripherals
+    `<text x="289" y="14" font-size="4.4" font-weight="700" text-anchor="middle" fill="#cbd5e1">RGB·42</text>` +
+    `<text x="289" y="64" font-size="4.4" font-weight="700" text-anchor="middle" fill="#cbd5e1">BOOT</text>` +
+    `<text x="289" y="90" font-size="4.2" font-weight="700" text-anchor="middle" fill="#cbd5e1">I2S·SPK</text>` +
+    `<text x="295" y="126" font-size="5" font-weight="700" text-anchor="middle" fill="#f8fafc">ESP32-S3</text>` +
+    `<text x="295" y="133" font-size="4.2" font-weight="600" text-anchor="middle" fill="#94a3b8">ES3C28P</text>` +
+    `<text x="295" y="140" font-size="4" text-anchor="middle" fill="#94a3b8">CYD 2.8"</text>` +
+    `<text x="295" y="152" font-size="3.6" text-anchor="middle" fill="#64748b">USB-C · FT6336G</text>` +
+    `<text x="146" y="196.5" font-size="3.9" font-weight="600" text-anchor="middle" fill="#94a3b8">ILI9341 240×320 CS=10 DC=46 BL=45 · FT6336G SDA=16 SCL=15 INT=17 · RGB=42 · SD=38-48</text>`
+  );
+}
+
 export function nanoArt(): string {
   return (
     // Classic Arduino Nano teal PCB (178 x 78) with 4 corner mounting holes

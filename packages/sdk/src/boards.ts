@@ -3,7 +3,7 @@
 import { boardPin } from "./pin-info.ts";
 import {
   attiny85Art, badger2350Art, blackpillArt, bluepillArt, esp32Art, esp32c3Art, esp32c3SuperMiniArt, esp32c6Art,
-  esp32camArt, esp32cydArt, esp32h2Art, esp32p4Art, esp32s3Art, galacticUnicornArt, m5CardputerArt, m5CoreArt,
+  esp32camArt, esp32cydArt, esp32s3cydArt, esp32h2Art, esp32p4Art, esp32s3Art, galacticUnicornArt, m5CardputerArt, m5CoreArt,
   megaArt, microbitArt, nanoArt, nanoEsp32Art, pi3Art, pico2Art, picoArt, picowArt, strip, unoArt, xiaoArt,
   xiaoRp2040Art, xiaoSenseArt, type Strip,
 } from "./board-art.ts";
@@ -240,6 +240,33 @@ const defs: BoardDef[] = [
         {
           part: { id: "cyd-sd", type: "cyd-sdcard", x: 278, y: 166 },
           pins: { VCC: "3V3", GND: "GND", CS: "#5", SCK: "#18", MISO: "#19", MOSI: "#23" },
+        },
+      ],
+      demos: [],
+    }),
+  board("esp32s3cyd", "ESP32-S3 2.8\" Display (ES3C28P / CYD)", "esp32s3", [340, 200], esp32s3cydArt(), [
+    column(328, 22, list("3V3 GND IO2 IO3 IO9 IO14 IO15 IO16 IO21 TX RX 5V"), "right", "pads", io, { along: true, size: 3.6 }),
+  ],
+    espPad({ TX: 43, RX: 44 }),
+    {
+      fixed: [
+        {
+          part: { id: "cyd-tft", type: "cyd-display", x: 18, y: 8 },
+          pins: {
+            VCC: "3V3", GND: "GND",
+            MOSI: "#11", MISO: "#13", SCK: "#12", CS: "#10", DC: "#46", LED: "#45",
+            T_CLK: "#15", T_CS: "#17", T_DIN: "#16", T_DO: "#16", T_IRQ: "#17",
+          },
+        },
+        rgb(42, 289, 24),
+        bootButton(0, 289, 73),
+        {
+          part: { id: "cyd-spk", type: "cyd-speaker", x: 277, y: 92 },
+          pins: { IN: "#8", GND: "GND" },
+        },
+        {
+          part: { id: "cyd-sd", type: "cyd-sdcard", x: 278, y: 166 },
+          pins: { VCC: "3V3", GND: "GND", CS: "#47", SCK: "#38", MISO: "#39", MOSI: "#40" },
         },
       ],
       demos: [],

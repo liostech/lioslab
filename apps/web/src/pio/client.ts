@@ -52,6 +52,7 @@ const PARTS: Record<string, [string, number | null][]> = {
 };
 const PIO_ALIAS: Record<string, string> = {
   esp32cyd: "esp32",
+  esp32s3cyd: "esp32s3",
   "m5stack-core": "esp32",
   esp32cam: "esp32",
   esp32c3supermini: "esp32c3",

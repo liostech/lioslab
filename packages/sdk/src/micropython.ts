@@ -37,6 +37,7 @@ export const MICROPYTHON_RUNTIMES: Record<string, MicroPythonRuntime> = {
   esp32c3supermini: { file: "micropython-esp32c3.bin", uart: 0 },
   "xiao-esp32c3": { file: "micropython-esp32c3.bin", uart: 0 },
   esp32s3: { file: "micropython-esp32s3.bin", uart: 0 },
+  esp32s3cyd: { file: "micropython-esp32s3.bin", uart: 0 },
   "xiao-esp32s3": { file: "micropython-esp32s3.bin", uart: 0 },
   "xiao-esp32s3-sense": { file: "micropython-esp32s3.bin", uart: 0 },
   "nano-esp32": { file: "micropython-esp32s3.bin", uart: 0 },
